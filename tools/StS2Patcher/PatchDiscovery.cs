@@ -13,7 +13,7 @@ using Mono.Cecil;
 
 namespace StS2Patcher;
 
-public enum PatchKind { Prefix, Postfix, Replace }
+public enum PatchKind { Prefix, Postfix, Replace, Constant }
 
 public enum MemberKind { Method = 0, PropertyGetter, PropertySetter }
 
@@ -34,6 +34,9 @@ public sealed class PatchDeclaration
     public required string TargetMethodName { get; init; }
     public string[]? ArgumentTypeNames { get; init; }
     public MemberKind Member { get; init; }
+
+    /// <summary>Only for PatchKind.Constant: the int32 the body becomes.</summary>
+    public int ConstantValue { get; init; }
     public bool Optional { get; init; }
 
     public string Describe()
@@ -86,6 +89,7 @@ public sealed class PatchDiscovery
                         case "SwitchPrefixAttribute":  kind = PatchKind.Prefix;  break;
                         case "SwitchPostfixAttribute": kind = PatchKind.Postfix; break;
                         case "SwitchReplaceAttribute": kind = PatchKind.Replace; break;
+                        case "SwitchConstantAttribute": kind = PatchKind.Constant; break;
                         default: continue;
                     }
 
@@ -177,6 +181,9 @@ public sealed class PatchDiscovery
                         ArgumentTypeNames = argTypes,
                         Member = memberKind,
                         Optional = optional,
+                        ConstantValue = kind == PatchKind.Constant
+                            ? (int)attr.ConstructorArguments[2].Value
+                            : 0,
                     });
                 }
             }

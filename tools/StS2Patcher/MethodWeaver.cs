@@ -56,6 +56,12 @@ public sealed class MethodWeaver
         if (!target.HasBody)
             throw new WeaveException($"{target.FullName} has no body (abstract, extern, or already stripped)");
 
+        if (patches.Constant is int constant)
+        {
+            WeaveConstant(target, constant);
+            return;
+        }
+
         if (patches.Replace is not null)
         {
             WeaveReplace(target, patches.Replace);
@@ -174,6 +180,33 @@ public sealed class MethodWeaver
 
         body.OptimizeMacros();
         _log($"    woven: {patches.Prefixes.Count} prefix, {patches.Postfixes.Count} postfix");
+    }
+
+    /// <summary>
+    /// Replace the body with `ldc.i4 value; ret`. Valid for any int32-backed
+    /// return type (enum, int, bool, byte, ...), which is how enum-returning
+    /// methods get patched without naming the game's enum from this assembly.
+    /// </summary>
+    private void WeaveConstant(MethodDefinition target, int value)
+    {
+        var ret = target.ReturnType;
+        bool ok = ret.MetadataType is MetadataType.Int32 or MetadataType.UInt32
+                  or MetadataType.Boolean or MetadataType.Byte or MetadataType.SByte
+                  or MetadataType.Int16 or MetadataType.UInt16
+                  || (ret.Resolve()?.IsEnum == true && ret.MetadataType == MetadataType.ValueType);
+        if (!ok)
+            throw new WeaveException(
+                $"constant replacement needs an int32-backed return, but " +
+                $"{target.FullName} returns {ret.FullName}");
+
+        var body = target.Body;
+        body.Instructions.Clear();
+        body.Variables.Clear();
+        body.ExceptionHandlers.Clear();
+        body.Instructions.Add(Instruction.Create(OpCodes.Ldc_I4, value));
+        body.Instructions.Add(Instruction.Create(OpCodes.Ret));
+        body.OptimizeMacros();
+        _log($"    replaced body with constant {value}");
     }
 
     private void WeaveReplace(MethodDefinition target, MethodDefinition replacement)
@@ -345,5 +378,9 @@ public sealed class PatchSet
     public List<MethodDefinition> Postfixes { get; } = new();
     public MethodDefinition? Replace { get; set; }
 
-    public bool IsEmpty => Prefixes.Count == 0 && Postfixes.Count == 0 && Replace is null;
+    /// <summary>Set when the patch replaces the body with a constant.</summary>
+    public int? Constant { get; set; }
+
+    public bool IsEmpty =>
+        Prefixes.Count == 0 && Postfixes.Count == 0 && Replace is null && Constant is null;
 }

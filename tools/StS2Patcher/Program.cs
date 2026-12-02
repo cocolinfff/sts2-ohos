@@ -466,13 +466,22 @@ public static class Program
                             }
                             else set.Replace = decl.PatchMethod;
                             break;
+                        case PatchKind.Constant:
+                            if (set.Constant is not null)
+                            {
+                                Console.WriteLine($"    FAILED {decl.Describe()}: target already replaced");
+                                failed++;
+                            }
+                            else set.Constant = decl.ConstantValue;
+                            break;
                     }
                 }
 
                 foreach (var (target, set) in grouped)
                 {
                     if (set.IsEmpty) continue;
-                    if (set.Replace is not null && (set.Prefixes.Count > 0 || set.Postfixes.Count > 0))
+                    if ((set.Replace is not null || set.Constant is not null) &&
+                        (set.Prefixes.Count > 0 || set.Postfixes.Count > 0))
                     {
                         Console.WriteLine($"    FAILED {target.FullName}: cannot combine replace with prefix/postfix");
                         failed++;

@@ -150,6 +150,30 @@ public sealed class SwitchPostfixAttribute : SwitchPatchAttribute
         : base(targetTypeName, methodName, argumentTypes.Length == 0 ? null : argumentTypes) { }
 }
 
+/// <summary>
+/// Replace a target body with a single integer constant.
+///
+/// Exists because enum-returning methods cannot be replaced from this
+/// assembly: the patch would have to name the game's enum type, and the
+/// assembly deliberately has no reference to sts2.dll. The weaver emits
+/// `ldc.i4 value; ret`, which is valid for any int32-backed return
+/// (enum, int, bool).
+/// </summary>
+[AttributeUsage(AttributeTargets.Method)]
+public sealed class SwitchConstantAttribute : Attribute
+{
+    public SwitchConstantAttribute(string targetTypeName, string methodName, int value)
+    {
+        TargetTypeName = targetTypeName;
+        MethodName = methodName;
+        Value = value;
+    }
+
+    public string TargetTypeName { get; }
+    public string MethodName { get; }
+    public int Value { get; }
+}
+
 [AttributeUsage(AttributeTargets.Method, AllowMultiple = true)]
 public sealed class SwitchReplaceAttribute : SwitchPatchAttribute
 {
