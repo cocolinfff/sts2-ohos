@@ -21,6 +21,7 @@ run produces evidence instead of a silent exit.
 """
 from __future__ import annotations
 
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -64,6 +65,7 @@ def copy_overrides() -> None:
 
 
 def patch_cmake() -> None:
+    NL = chr(10)  # real newline for file content
     cmake = HOST / "entry" / "src" / "main" / "cpp" / "CMakeLists.txt"
     if not cmake.is_file():
         fail(f"{cmake} missing -- unpack the template first")
@@ -75,6 +77,23 @@ def patch_cmake() -> None:
                  "libhilog_ndk.z.so libace_ndk.z.so",
                  "libhilog_ndk.z.so ability_runtime libace_ndk.z.so",
                  "CMakeLists: link ability_runtime")
+
+    # LAN multiplayer: bake the host address into the native layer so a dev
+    # build works on the first launch (crash_guard.cpp: export_lan_host).
+    mp_host = os.environ.get("HSTS_MP_HOST", "").strip()
+    marker = "# HSTS_MP_HOST"
+    text = cmake.read_text(encoding="utf-8")
+    if marker in text:
+        lines = [ln for ln in text.splitlines() if marker not in ln
+                 and "HSTS_DEFAULT_MP_HOST" not in ln]
+        text = NL.join(lines) + NL
+        cmake.write_text(text, encoding="utf-8")
+    if mp_host:
+        text += (marker + NL +
+                 'target_compile_definitions(entry PRIVATE HSTS_DEFAULT_MP_HOST="'
+                 + mp_host + '")' + NL)
+        cmake.write_text(text, encoding="utf-8")
+        print(f"  CMakeLists: HSTS_DEFAULT_MP_HOST={mp_host}")
 
 
 def patch_napi() -> None:
@@ -234,6 +253,58 @@ def patch_index_dedupe() -> None:
                  "Index.ets: drop duplicate mouse events")
 
 
+def patch_index_mp_host() -> None:
+    """Copy the LAN host hint out of rawfile into the app sandbox at startup.
+
+    hdc cannot write into the app sandbox from the shell user, and the game's
+    ENet join path needs an address (see patches/STS2Ohos/LanMultiplayerPatches.cs).
+    The build stages `rawfile/mp_host.txt`; ArkTS can read rawfile, so it copies
+    the value to <filesDir>/mp_host.txt before the engine starts and the host
+    layer exports it as HSTS_MP_HOST.
+    """
+    src = HOST / "entry" / "src" / "main" / "ets" / "pages" / "Index.ets"
+    if not src.is_file():
+        fail(f"{src} missing")
+    replace_once(src,
+                 "import { resourceManager } from '@kit.LocalizationKit';\n",
+                 "import { resourceManager } from '@kit.LocalizationKit';\n"
+                 "import { fileIo } from '@kit.CoreFileKit';\n",
+                 "Index.ets: fileIo import")
+    replace_once(src,
+                 "  aboutToAppear() {\n",
+                 "  aboutToAppear() {\n"
+                 "    this.stageMpHost()\n",
+                 "Index.ets: stageMpHost() call")
+    replace_once(src,
+                 "  aboutToAppear() {\n    this.stageMpHost()\n",
+                 "  // Hsts1: rawfile/mp_host.txt -> <filesDir>/mp_host.txt so the\n"
+                 "  // native host layer can export HSTS_MP_HOST before godot_init.\n"
+                 "  stageMpHost() {\n"
+                 "    try {\n"
+                 "      const bytes = this.context.resourceManager.getRawFileContentSync('mp_host.txt')\n"
+                 "      let text = ''\n"
+                 "      for (let i = 0; i < bytes.length; i++) {\n"
+                 "        text += String.fromCharCode(bytes[i])\n"
+                 "      }\n"
+                 "      text = text.trim()\n"
+                 "      if (text.length == 0) {\n"
+                 "        return\n"
+                 "      }\n"
+                 "      const path = this.context.filesDir + '/mp_host.txt'\n"
+                 "      const file = fileIo.openSync(path, fileIo.OpenMode.CREATE |\n"
+                 "        fileIo.OpenMode.TRUNC | fileIo.OpenMode.WRITE_ONLY)\n"
+                 "      fileIo.writeSync(file.fd, text + String.fromCharCode(10))\n"
+                 "      fileIo.closeSync(file)\n"
+                 "      console.info(`HSTS mp host -> ${text}`)\n"
+                 "    } catch (e) {\n"
+                 "      console.info(`HSTS mp host: no rawfile hint (${e})`)\n"
+                 "    }\n"
+                 "  }\n\n"
+                 "  aboutToAppear() {\n    this.stageMpHost()\n",
+                 "Index.ets: stageMpHost() body")
+    print("  Index.ets: mp_host staging")
+
+
 def main() -> int:
     if not (HOST / "entry").is_dir():
         fail(f"{HOST} is not an unpacked template -- run build_hap.py without --skip-unpack")
@@ -242,6 +313,7 @@ def main() -> int:
     patch_napi()
     patch_index_ets()
     patch_index_dedupe()
+    patch_index_mp_host()
     return 0
 
 

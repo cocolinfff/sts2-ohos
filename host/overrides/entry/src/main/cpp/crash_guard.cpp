@@ -376,10 +376,28 @@ void enable_dev_console()
 // LanMultiplayerPatches.cs reads HSTS_MP_HOST from the environment instead, and
 // this exports it from <filesDir>/mp_host.txt so the address can be changed on
 // the device (hdc file send) without rebuilding anything.
+#ifndef HSTS_DEFAULT_MP_HOST
+// Baked in by scripts/patch_host.py from HSTS_MP_HOST at HAP build time, so a
+// dev build works on the first launch without any file staging.
+#define HSTS_DEFAULT_MP_HOST ""
+#endif
+
 void export_lan_host()
 {
-    const std::string path = std::string(g_files_dir) + "/mp_host.txt";
+    // <filesDir>/mp_host.txt is the final location; /data/local/tmp/hsts_mp.txt
+    // is a development fallback because hdc cannot write into the app sandbox
+    // from the shell user (the app can read /data/local/tmp).
+    std::string path = std::string(g_files_dir) + "/mp_host.txt";
     FILE *f = fopen(path.c_str(), "rb");
+    if (!f) {
+        path = "/data/local/tmp/hsts_mp.txt";
+        f = fopen(path.c_str(), "rb");
+    }
+    if (!f && HSTS_DEFAULT_MP_HOST[0] != '\0') {
+        setenv("HSTS_MP_HOST", HSTS_DEFAULT_MP_HOST, 1);
+        OH_LOG_INFO(LOG_APP, "lan multiplayer host=%{public}s (baked in)", HSTS_DEFAULT_MP_HOST);
+        return;
+    }
     if (!f) {
         return;
     }
@@ -400,7 +418,8 @@ void export_lan_host()
         return;
     }
     setenv("HSTS_MP_HOST", value.c_str(), 1);
-    OH_LOG_INFO(LOG_APP, "lan multiplayer host=%{public}s", value.c_str());
+    OH_LOG_INFO(LOG_APP, "lan multiplayer host=%{public}s (from %{public}s)",
+                value.c_str(), path.c_str());
 }
 
 extern "C" void hsts_host_boot() {

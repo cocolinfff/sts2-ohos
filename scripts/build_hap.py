@@ -160,8 +160,6 @@ def unpack_template(clean: bool) -> None:
     if hvigor_cfg.is_file():
         shutil.copyfile(hvigor_cfg, HOST / "hvigor" / "hvigor-config.json5")
         print("  reused PoC hvigor/hvigor-config.json5 (modelVersion 6.0.1)")
-    if not POC_HOST.is_dir():
-        print("  --  poc/host not present: keeping the template hvigor config")
     root_pkg = HOST / "oh-package.json5"
     s = root_pkg.read_text(encoding="utf-8")
     if '"modelVersion": "5.0.5"' in s:
@@ -180,17 +178,6 @@ def unpack_template(clean: bool) -> None:
         if not (nm_dst / marker).is_file():
             fail(f"copied node_modules is incomplete (missing {marker})")
         print("  reused poc/host/node_modules (hvigor)")
-    if not (nm_dst / marker).is_file():
-        # No PoC toolchain to copy: fetch hvigor from the registry instead.
-        print("  npm install (hvigor toolchain) ...")
-        npm = shutil.which("npm")
-        if not npm:
-            fail("npm not found on PATH -- install Node.js 18+ to build the HAP")
-        r = subprocess.run([npm, "install", "--no-audit", "--no-fund"],
-                           cwd=HOST, text=True)
-        if r.returncode != 0 or not (nm_dst / marker).is_file():
-            fail("npm install did not provide a usable hvigor toolchain")
-
     # ArkTS NAPI type package: libentry.so declaration.
     types_src = HOST / "entry" / "src" / "main" / "cpp" / "types" / "libentry"
     types_dst = HOST / "entry" / "oh_modules" / "libentry.so"
@@ -212,7 +199,7 @@ def stage_payload() -> None:
     for f in PAYLOAD.iterdir():
         if not f.is_file():
             continue
-        if f.name.endswith(".pck") or f.name == "_cl_":
+        if f.name.endswith(".pck") or f.name in ("_cl_", "mp_host.txt", "hsts.env.txt"):
             # _cl_ is a rawfile Godot reads for its command line; .pck is the
             # game content. Both live in resources/rawfile/.
             copy_if_changed(f, raw / f.name)

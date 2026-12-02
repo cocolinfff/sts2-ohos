@@ -90,8 +90,22 @@ def main():
     method = os.environ.get("HSTS_RENDERING_METHOD", "").strip()
     if method:
         args += ["--rendering-method", method]
+    mp_arg = os.environ.get("HSTS_MP_HOST", "").strip()
+    if mp_arg:
+        args.append("--mp-host=" + mp_arg)
     cl.write_text("\n".join(args) + "\n", encoding="utf-8")
     staged.append((cl, cl.stat().st_size))
+    # LAN multiplayer: the ENet join path needs an address and the app
+    # sandbox cannot be written from hdc, so stage it as a rawfile. ArkTS
+    # copies it into <filesDir> at startup (patch_host.py: patch_index_mp_host).
+    mp_host = os.environ.get("HSTS_MP_HOST", "").strip()
+    mp = OUT / "mp_host.txt"
+    if mp_host:
+        mp.write_text(mp_host, encoding="utf-8")
+        staged.append((mp, mp.stat().st_size))
+        print(f"  mp_host.txt -> {mp_host}")
+    elif mp.exists():
+        mp.unlink()
     print("  _cl_  -> " + " ".join(args))
 
     # Engine .so: SCsub names it libgodot.openharmony.template_release.arm64.so.

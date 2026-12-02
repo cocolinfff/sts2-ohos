@@ -41,6 +41,7 @@ var _rows_added := false
 func _ready() -> void:
 	_load_config()
 	_enable_dev_console()
+	write_mp_host()
 	_apply_scale(_scale)
 	_apply_density()
 	get_tree().node_added.connect(_on_node_added)
@@ -190,6 +191,45 @@ func _dump_control(node: Node, indent: String) -> void:
 		return
 	for child in c.get_children():
 		_dump_control(child, indent + "  ")
+
+# ------------------------------------------------------- LAN multiplayer
+#
+# The ENet join path needs a host address and the app sandbox cannot be written
+# by hdc, so the address is baked into the pack's command line (`--mp-host=`)
+# and mirrored here into the file the native host layer reads at boot
+# (crash_guard.cpp: export_lan_host). One launch writes it, the next launch has
+# HSTS_MP_HOST set; the C# patch picks it up when the join screen opens.
+func write_mp_host() -> void:
+	var value := _mp_host_value()
+	if value.is_empty():
+		return
+	var f := FileAccess.open("user://mp_host.txt", FileAccess.WRITE)
+	if f == null:
+		return
+	f.store_string(value)
+	f.close()
+	print("[hsts] mp host hint %s" % value)
+
+
+## `--mp-host=<ip>[:port]` from the command line, else from the rawfile the
+## engine consumed (`res://_cl_`), which is how the HAP bootstraps its argv.
+func _mp_host_value() -> String:
+	for arg in OS.get_cmdline_args():
+		if arg.begins_with("--mp-host="):
+			return arg.substr("--mp-host=".length()).strip_edges()
+	# _cl_ is a HAP rawfile, not a PCK entry: the engine maps BUNDLE_RESOURCE_DIR
+	# paths onto OH_ResourceManager rawfile reads (see docs/HOST.md).
+	var cl := FileAccess.open("/data/storage/el1/bundle/resources/rawfile/_cl_",
+		FileAccess.READ)
+	if cl != null:
+		while not cl.eof_reached():
+			var line := cl.get_line().strip_edges()
+			if line.begins_with("--mp-host="):
+				cl.close()
+				return line.substr("--mp-host=".length()).strip_edges()
+		cl.close()
+	return ""
+
 
 # ------------------------------------------------------- developer console
 # The game ships a dev console (res://scenes/debug/dev_console.tscn) gated by
