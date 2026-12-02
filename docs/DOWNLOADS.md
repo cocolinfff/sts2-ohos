@@ -25,7 +25,7 @@
 | scons 4.11.1 | PyPI（`uv run --with scons`） | 已装，PyPI 可达 |
 
 `aarch64-unknown-linux-ohos-clang` / sysroot 本来就在
-`D:\py\Hunciv\sdk\ohos\23\native\llvm\`，**交叉工具链不缺**。
+`<sdk-root>\sdk\ohos\23\native\llvm\`，**交叉工具链不缺**。
 
 ## 三、9 个社区引用核实结果（全部 HTTP 200）
 

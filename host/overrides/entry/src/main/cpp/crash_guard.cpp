@@ -370,6 +370,39 @@ void enable_dev_console()
     }
 }
 
+// --------------------------------------------------------------- LAN multiplayer
+//
+// The game's LAN join path builds an ENet client to a hardcoded 127.0.0.1:33771.
+// LanMultiplayerPatches.cs reads HSTS_MP_HOST from the environment instead, and
+// this exports it from <filesDir>/mp_host.txt so the address can be changed on
+// the device (hdc file send) without rebuilding anything.
+void export_lan_host()
+{
+    const std::string path = std::string(g_files_dir) + "/mp_host.txt";
+    FILE *f = fopen(path.c_str(), "rb");
+    if (!f) {
+        return;
+    }
+    char buf[128] = {0};
+    const size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    std::string value(buf, n);
+    while (!value.empty() && (value.back() == '\n' || value.back() == '\r' ||
+                              value.back() == ' ' || value.back() == '\t')) {
+        value.pop_back();
+    }
+    const size_t first = value.find_first_not_of(" \t");
+    if (first == std::string::npos) {
+        return;
+    }
+    value = value.substr(first);
+    if (value.empty()) {
+        return;
+    }
+    setenv("HSTS_MP_HOST", value.c_str(), 1);
+    OH_LOG_INFO(LOG_APP, "lan multiplayer host=%{public}s", value.c_str());
+}
+
 extern "C" void hsts_host_boot() {
     // The OHOS app sandbox rejects the 256 GB virtual-address reservation the
     // region GC makes by default (max(256 GB, 2*physical_mem)); mmap returns
@@ -389,6 +422,7 @@ extern "C" void hsts_host_boot() {
 
     // Settings are read by the game before any autoload runs (see enable_dev_console).
     enable_dev_console();
+    export_lan_host();
 
     // Keep the previous run's evidence before truncating anything.
     rotate("crash.txt");

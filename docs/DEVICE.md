@@ -1,12 +1,12 @@
 # 真机上机链路（hdc）
 
-方法完全沿用 `D:\py\Hunciv`（`runtime/DEVICE_TEST.md` 是判读手册，
+方法完全沿用 `<sdk-root>`（`runtime/DEVICE_TEST.md` 是判读手册，
 `scripts/{build_hap,sign_hap,run_device}.py` 是五步链路），落到 Hsts1。
 
 ## 连接模型
 
 - **本机 Windows 专用**：`hdc.exe` 路径**只在一处**定义：
-  `scripts/device.py` 的 `HDC = D:\py\Hunciv\sdk\ohos\23\toolchains\hdc.exe`
+  `scripts/device.py` 的 `HDC = <sdk-root>\sdk\ohos\23\toolchains\hdc.exe`
   （Hunciv 原来在 `run_device.py:HDC` 和 `sign_hap.py:HDC` 各持一份，已合并）。
 - 上机全部走 hdc over USB；"远程"当前等价于"插着线的真机自动化"。
 - **无线唯一缺口 = `hdc tconn <ip>:<port>`**：`device.ensure_device()` 先查

@@ -1,6 +1,6 @@
 # ArkTS / NAPI 宿主设计（从 PoC 到完整游戏）
 
-方法沿用 `D:\py\Hunciv` 的引导层 + host 分层；Godot 侧用
+方法沿用 `<sdk-root>` 的引导层 + host 分层；Godot 侧用
 `third_party/reference/godot-openharmony` 的 `platform/openharmony` 模板（XComponent +
 NAPI + hilog + 崩溃现场 + 退出握手）。当前可运行的 stage-0 PoC 在 `poc/host/`。
 

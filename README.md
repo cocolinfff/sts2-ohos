@@ -180,7 +180,33 @@ python scripts/build_hap.py
 （`NDevConsole._Input`）。想关掉就删除 settings 里的 `full_console`，
 并在 `user://hsts_render_scale.cfg` 设 `full_console=false`。
 
-## 6. 已知限制
+## 6. 联机（LAN，实验性）
+
+游戏内置两种传输：Steam（`SteamClient`/`SteamHost`）和 Godot 自带的 ENet
+（`ENetClient`/`ENetHost`）。OHOS 上没有 Steam 客户端，所以移植版走 **ENet** 路线：
+
+- 设备侧：`_cl_` 传 `--fastmp=join`，游戏会调用
+  `new ENetClientConnectionInitializer(clientId, "127.0.0.1", 33771)`。
+- 该地址原本硬编码为回环；`patches/STS2Ohos/LanMultiplayerPatches.cs` 在
+  构造函数上挂 prefix，改从环境变量 `HSTS_MP_HOST=<ip>[:<port>]` 读取。
+- 宿主层在 `godot_init()` 之前读 `<filesDir>/mp_host.txt` 并导出该变量，
+  所以**换地址不需要重编**：
+
+```bash
+printf '192.168.31.50
+' | hdc shell "cat > /data/storage/el2/base/files/mp_host.txt"
+```
+
+- 对端（Windows，同一版本）用游戏自带参数开房：`--fastmp=host_standard`。
+
+限制与注意：
+
+- 两端 `sts2.dll` 版本必须一致（`PeerVersionInfo` 严格比较）。
+- ENet 两侧的 netId 都是硬编码的 `1`，因此**只能 ENet↔ENet**；
+  要和 Steam 好友联机仍需中转桥，见 `docs/RELAY_STEAM_MULTIPLAY.md`。
+- 该 patch 尚未随正式构建产物验证过（AOT 产物需要重跑 `weave-and-aot.sh`）。
+
+## 7. 已知限制
 
 - **首次出现的界面/动画会卡顿**：Vulkan 管线在 Maleoon GPU 上首帧编译需要
   100–150 ms。仓库已开启管线缓存持久化（`save_chunk_size_mb=0.25`，否则
@@ -192,7 +218,7 @@ python scripts/build_hap.py
   “鼠标”的替身，游戏内的手柄提示不会出现。
 - Sentry 被移除（无 OHOS 构建），崩溃取证由宿主层 `crash.txt` 承担。
 
-## 7. 许可
+## 8. 许可
 
 本仓库代码以 **MIT** 发布，见 `LICENSE`。**不包含**任何游戏本体或第三方二进制，
 第三方组件与商标声明见 `NOTICE.md`。

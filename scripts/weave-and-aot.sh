@@ -16,19 +16,19 @@
 #
 set -euo pipefail
 
-# Paths come from hsts.env (or the environment). The file is git-ignored.
+# Paths come from hsts.env (kept LF-only) or the environment.
 _here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ROOT="${ROOT:-$_here}"
 if [ -f "$ROOT/hsts.env" ]; then
   set -a
   # shellcheck disable=SC1090
-  . <(sed 's/\r$//' "$ROOT/hsts.env")
+  . "$ROOT/hsts.env"
   set +a
 fi
 STEAM="${STS2_DIR:?set STS2_DIR in hsts.env}"
 # Anything handed to the Linux toolchain needs a /mnt-style path.
-win2wsl() { printf '%s' "$1" | sed -e 's|^\([A-Za-z]\):|/mnt/\L\1|' -e 's|\\|/|g'; }
-wsl2win() { printf '%s' "$1" | sed -e 's|^/mnt/\([A-Za-z]\)/|\U\1:/|'; }
+win2wsl() { wslpath -u "$1"; }
+wsl2win() { wslpath -w "$1"; }
 STEAM="$(win2wsl "$STEAM")"
 export OHOS_SDK_WSL="$(win2wsl "${OHOS_SDK:?set OHOS_SDK in hsts.env}")"
 DATA="$STEAM/data_sts2_windows_x86_64"

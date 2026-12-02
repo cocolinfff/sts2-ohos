@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- AssemblyName must stay STS2Switch.Attributes: PatchDiscovery discovers
+       [SwitchPatches] by the STS2Switch namespace, and the weaver carries this
+       DLL into the AOT closure. -->
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>STS2Switch</RootNamespace>
+    <AssemblyName>STS2Switch.Attributes</AssemblyName>
+  </PropertyGroup>
+</Project>

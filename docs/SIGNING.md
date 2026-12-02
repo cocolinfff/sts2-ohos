@@ -1,6 +1,6 @@
 # HAP 签名（真机安装的唯一阻塞点）
 
-方法完全沿用 `D:\py\Hunciv`（见 Hunciv `runtime/DEVICE_TEST.md` 第 0 节、
+方法完全沿用 `<sdk-root>`（见 Hunciv `runtime/DEVICE_TEST.md` 第 0 节、
 `scripts/sign_hap.py`、`docs/VERSIONS.md` 的「签名」段）。我们的
 `scripts/sign_hap.py` 是它的副本，只改了工程路径常量，CLI 一致。
 

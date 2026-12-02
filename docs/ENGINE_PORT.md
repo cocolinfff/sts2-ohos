@@ -108,7 +108,7 @@ cd build/engine-src
 uv run --with scons==4.11.1 scons \
   platform=openharmony arch=arm64 target=template_release \
   module_mono_enabled=yes vulkan=yes opengl3=no use_volk=yes \
-  OPENHARMONY_SDK_PATH=$OHOS_SDK \
+  OPENHARMONY_SDK_PATH=<OHOS_SDK> \
   generate_bundle=yes
 ```
 

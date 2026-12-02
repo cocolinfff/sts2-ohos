@@ -29,10 +29,13 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-HDC = Path(r"D:\py\Hunciv\sdk\ohos\23\toolchains\hdc.exe")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _env  # noqa: E402  (hsts.env / OHOS_SDK)
+
+HDC = _env.HDC
 LOCK = ROOT / "sts2.lock.json"
 
-# Endpoint from the lock file (192.168.31.138:40483, direct LAN) -- the
+# Endpoint from the lock file (<DEVICE_IP:PORT>, direct LAN) -- the
 # wireless default. The device also answers on its EasyTier address; the direct
 # LAN is preferred because it costs the CPU no relay work.
 def default_endpoint() -> str:
