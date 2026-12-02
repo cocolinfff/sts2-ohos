@@ -42,3 +42,7 @@ tools/hsts-relay/obj/
 # Pulled from the game install at build time, never redistributed
 tools/hsts-relay/steam_api64.dll
 tools/hsts-relay/steam_appid.txt
+
+# Tool build output
+tools/*/bin/
+tools/*/obj/
