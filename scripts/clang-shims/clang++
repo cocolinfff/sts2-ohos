@@ -1,0 +1,3 @@
+#!/bin/sh
+# Keep clang++ behaviour identical to clang for the ILC link step.
+exec "$(dirname "$0")/clang" "$@"

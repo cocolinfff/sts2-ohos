@@ -1,0 +1,80 @@
+#!/bin/bash
+# OHOS-targeting clang shim for WSL (diagnostic + path-rewrite).
+#
+# ILC runs as a Linux process, but its final native LINK is delegated to clang
+# via <CppCompilerAndLinker>clang</...>. We point that at this shim, which execs
+# the OHOS SDK's Windows clang.exe. clang.exe is a *Windows* binary and cannot
+# resolve WSL-style paths, so we rewrite:
+#   /home/colin/.nuget/packages/runtime.linux-musl-arm64.microsoft.dotnet.ilcompiler/9.0.17/(sdk|framework)/...
+#       -> <repo>/build/ilc-native/(sdk|framework)/...   (staged by weave-and-aot.sh)
+#   /mnt/d/...  -> D:/...      (the .o input and -o output live under /mnt/d)
+#   /mnt/c/...  -> C:/...
+# and force the OHOS target/sysroot (linux-musl and linux-ohos both select musl;
+# the sysroot is what matters).
+#
+# The complete incoming link line is logged to build/link-args.log so any
+# remaining path family is immediately visible.
+
+LOG=/mnt/d/py/Hsts1/build/link-args.log
+{
+  echo "=== $(date -u +%FT%TZ) clang shim invoked, $# args ==="
+  i=0
+  for a in "$@"; do printf '%3d: %s\n' "$i" "$a"; i=$((i+1)); done
+} > "$LOG" 2>&1
+
+ILC="/home/colin/.nuget/packages/runtime.linux-musl-arm64.microsoft.dotnet.ilcompiler/9.0.17"
+ROOT="${HSTS_ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}"
+STAGE="${HSTS_ILC_STAGE:-$ROOT/build/ilc-native}"
+
+MD="/mnt/d/";  MDW="D:/"
+MC="/mnt/c/";  MCW="C:/"
+TMUSL="--target=aarch64-linux-musl"; TOHOS="--target=aarch64-linux-ohos"
+
+args=()
+for a in "$@"; do
+  # OHOS SDK's lld was built without zlib; ILC asks for -gz=zlib to compress
+  # debug sections. Drop it -- we keep debug symbols, just uncompressed.
+  case "$a" in
+    -gz=zlib|-gz=zlib-gnu) continue ;;
+  esac
+  # lld --gc-sections drops ILC's `__modules` section when its only references
+  # are the synthesised __start/__stop markers, leaving the .so unloadable on
+  # device. Set SHF_GNU_RETAIN on that section in the .o before linking.
+  case "$a" in
+    *.o)
+      if [ -f "$a" ]; then
+        python3 /mnt/d/py/Hsts1/scripts/keep_modules_section.py "$a" >> "$LOG" 2>&1 \
+          || echo "!! keep_modules_section failed for $a" >> "$LOG"
+      fi ;;
+  esac
+  # ilcompiler native libs -> Windows-visible staged copies (value contains '/',
+  # but as a variable expansion it is data, not a ${..//../..} delimiter).
+  a="${a//$ILC/$STAGE}"
+  # drvfs paths -> Windows drive paths (also covers -Wl,-T,<script> and -o)
+  a="${a//$MD/$MDW}"
+  a="${a//$MC/$MCW}"
+  # ILC emits -fuse-ld=bfd; OHOS only ships lld. Force lld (we also append it
+  # below, so the last -fuse-ld wins regardless).
+  a="${a//-fuse-ld=bfd/-fuse-ld=lld}"
+  # neutralise the musl target ILC appends; we force ohos below.
+  a="${a//$TMUSL/$TOHOS}"
+  args+=("$a")
+done
+
+# Final native link: add the seccomp syscall shim and wrap syscall().
+# The OHOS sandbox traps get_mempolicy/mbind/membarrier with SIGSYS, which
+# kills NativeAOT during GC init before managed code runs.
+for a in "${args[@]}"; do
+  if [ "$a" = "-shared" ]; then
+    args+=("$ROOT/scripts/native/syscall_shim.o" "-Wl,--wrap=syscall" "-Wl,--wrap=abort")
+    break
+  fi
+done
+
+exec /mnt/d/py/Hunciv/sdk/ohos/23/native/llvm/bin/clang.exe \
+  "${args[@]}" \
+  --target=aarch64-linux-ohos \
+  --sysroot="${HSTS_SYSROOT:?set OHOS_SDK in hsts.env}" \
+  -D__MUSL__ \
+  -fuse-ld=lld
+

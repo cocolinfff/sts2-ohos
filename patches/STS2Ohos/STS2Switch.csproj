@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    OHOS PC patch subset. AssemblyName stays STS2Switch because
+    tools/StS2Patcher/PatchDiscovery.cs hardcodes AttrNamespace="STS2Switch".
+    Dropped (Switch/Android-specific): DisplayPatches, ParticlePatches,
+    HoverTipPatches, LifecyclePatches, ModLoaderPatches, AstcOverlay.
+    Kept: ModelDb (reflection roots), PluralRule (invariant globalization),
+    Platform (Steam init, Sentry .cctor, telemetry, diagnostics),
+    Save (startup diagnostics).
+  -->
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>STS2Switch</RootNamespace>
+    <AssemblyName>STS2Switch</AssemblyName>
+    <GameAssemblyDir Condition="'$(GameAssemblyDir)' == ''">$(MSBuildThisFileDirectory)../../build/weave/raw</GameAssemblyDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../STS2Ohos.Attributes/STS2Switch.Attributes.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="$(GameAssemblyDir)/GodotSharp.dll" Condition="Exists('$(GameAssemblyDir)/GodotSharp.dll')">
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <PropertyGroup Condition="Exists('$(GameAssemblyDir)/GodotSharp.dll')">
+    <DefineConstants>$(DefineConstants);HAVE_GODOTSHARP</DefineConstants>
+  </PropertyGroup>
+</Project>

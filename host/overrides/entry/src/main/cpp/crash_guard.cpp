@@ -1,0 +1,389 @@
+// Hsts1 host boot layer: evidence channels before anything can silently die.
+//
+// The Godot OpenHarmony template only wires XComponent -> godot_init(). A crash
+// inside the engine or the NativeAOT payload then leaves nothing behind (the
+// Dfx dump is root-only and unsymbolized). This layer adds, before godot_init:
+//
+//   1. stdout/stderr redirected to <filesDir>/stdout.log / stderr.log
+//   2. a fatal-signal handler writing <filesDir>/crash.txt with si_code,
+//      fault pc, registers, thread name and an .eh_frame backtrace
+//   3. a boot banner (paths, library addresses) in both hilog and stdout.log
+//
+// Previous evidence is rotated to *.prev on the next start, never deleted.
+//
+// <filesDir> is asked from the platform (OH_AbilityRuntime_...GetFilesDir),
+// which the app sees as /data/storage/el2/base/files and hdc sees as
+// /data/app/el2/100/base/<bundle>/files (see docs/DEVICE.md).
+
+#include "crash_guard.h"
+
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <hilog/log.h>
+#include <pthread.h>
+#include <signal.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <ucontext.h>
+#include <unistd.h>
+#include <unwind.h>
+
+#include <cerrno>
+#include <cstdint>
+#include <cstdlib>
+#include <cstdio>
+#include <cstring>
+
+#undef LOG_DOMAIN
+#undef LOG_TAG
+#define LOG_DOMAIN 0x3200
+#define LOG_TAG "HstsHost"
+
+// Declared by hand like Hunciv does: the C++ header drags in ArkTS refcounted
+// types that do not belong in a libentry translation unit.
+extern "C" int OH_AbilityRuntime_ApplicationContextGetFilesDir(char *buf, int32_t cap, int32_t *written);
+
+namespace {
+
+char g_files_dir[512] = "/data/storage/el2/base/files";
+char g_crash_path[560];
+volatile sig_atomic_t g_in_handler = 0;
+
+constexpr int kBacktraceMax = 48;
+
+struct BtState {
+    int fd;
+    int count;
+};
+
+void append_raw(int fd, const char *s, size_t n) {
+    ssize_t w = write(fd, s, n);
+    (void)w;
+}
+
+void append_str(int fd, const char *s) {
+    append_raw(fd, s, strlen(s));
+}
+
+// _Unwind_Backtrace needs no malloc in practice on this toolchain: it walks
+// .eh_frame and only touches dladdr via our callback. Do not call printf here.
+_Unwind_Reason_Code bt_callback(struct _Unwind_Context *ctx, void *arg) {
+    BtState *st = static_cast<BtState *>(arg);
+    // IP is the return address for outer frames; fine for symbol lookup.
+    uintptr_t ip = _Unwind_GetIP(ctx);
+    if (ip == 0) {
+        return _URC_NO_REASON;
+    }
+    Dl_info info{};
+    char line[600];
+    if (dladdr(reinterpret_cast<void *>(ip), &info) && info.dli_fname) {
+        const char *base = strrchr(info.dli_fname, '/');
+        base = base ? base + 1 : info.dli_fname;
+        unsigned long off = static_cast<unsigned long>(ip) -
+                            reinterpret_cast<unsigned long>(info.dli_fbase);
+        if (info.dli_sname) {
+            snprintf(line, sizeof(line), "  #%02d %s+0x%lx %s+0x%lx\n",
+                     st->count, info.dli_sname,
+                     static_cast<unsigned long>(reinterpret_cast<uintptr_t>(info.dli_saddr) -
+                                                reinterpret_cast<uintptr_t>(info.dli_fbase)),
+                     base, off);
+        } else {
+            snprintf(line, sizeof(line), "  #%02d %s+0x%lx\n", st->count, base, off);
+        }
+    } else {
+        snprintf(line, sizeof(line), "  #%02d 0x%lx (no module)\n", st->count,
+                 static_cast<unsigned long>(ip));
+    }
+    append_str(st->fd, line);
+    st->count++;
+    return st->count >= kBacktraceMax ? _URC_END_OF_STACK : _URC_NO_REASON;
+}
+
+void thread_name(char *out, size_t cap) {
+    out[0] = '\0';
+    pthread_getname_np(pthread_self(), out, cap);
+    if (out[0] == '\0') {
+        snprintf(out, cap, "tid=%ld", static_cast<long>(gettid()));
+    }
+}
+
+// OHOS app sandbox seccomp traps a handful of Linux syscalls with SIGSYS.
+// NativeAOT's GC probes NUMA topology during startup; get_mempolicy (236) is
+// one of them and a trap here kills the process before any managed code runs.
+// Emulating ENOSYS at the faulting instruction is the standard escape hatch:
+// the caller's own fallback path then takes over. Only syscalls whose failure
+// has a defined fallback are listed; anything else keeps the fatal report.
+bool emulate_syscall(int nr) {
+    switch (nr) {
+    case 235: // mbind
+    case 236: // get_mempolicy
+    case 237: // set_mempolicy
+    case 239: // move_pages
+    case 283: // membarrier
+    case 293: // rseq
+        return true;
+    default:
+        return false;
+    }
+}
+
+void log_emulated_syscall(int nr) {
+    static int logged = 0;
+    if (logged >= 128) {
+        return;
+    }
+    logged++;
+    char path[600];
+    snprintf(path, sizeof(path), "%s/seccomp.log", g_files_dir);
+    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (fd < 0) {
+        return;
+    }
+    char line[160];
+    int n = snprintf(line, sizeof(line), "EMULATED ENOSYS syscall %d tid %ld thread %s",
+                     nr, static_cast<long>(gettid()), "");
+    append_raw(fd, line, n > 0 ? static_cast<size_t>(n) : 0);
+    static const char nl = 10;
+    append_raw(fd, &nl, 1);
+    close(fd);
+}
+
+void fp_backtrace(int fd, const ucontext_t *uc) {
+#if defined(__aarch64__)
+    // musl has no CFI for its signal trampoline, so _Unwind_Backtrace stops at
+    // the handler. Walk the interrupted frame-pointer chain instead. NativeAOT
+    // keeps x29 as a frame pointer on arm64 (verified on device).
+    uintptr_t fp = uc->uc_mcontext.regs[29];
+    append_str(fd, "  frame-pointer chain (lr of each frame):\n");
+    for (int i = 0; i < 40; i++) {
+        if (fp < 0x7e0000000000UL || fp > 0x800000000000UL || (fp & 7) != 0) {
+            break;
+        }
+        const uintptr_t *rec = reinterpret_cast<const uintptr_t *>(fp);
+        uintptr_t next = rec[0];
+        uintptr_t lr = rec[1];
+        if (lr != 0) {
+            char line[160];
+            snprintf(line, sizeof(line), "  fp#%02d 0x%lx\n", i,
+                     static_cast<unsigned long>(lr));
+            append_str(fd, line);
+        }
+        if (next <= fp) {
+            break;
+        }
+        fp = next;
+    }
+#else
+    (void)fd;
+    (void)uc;
+#endif
+}
+
+void on_fatal_signal(int sig, siginfo_t *info, void *uctx) {
+    if (g_in_handler) {
+        signal(sig, SIG_DFL);
+        raise(sig);
+        return;
+    }
+    g_in_handler = 1;
+
+    int fd = open(g_crash_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (fd < 0) {
+        fd = 2; // stderr fallback: still lands in stderr.log
+    }
+
+    char tn[64];
+    thread_name(tn, sizeof(tn));
+
+    char head[1024];
+    int n = snprintf(head, sizeof(head),
+                     "\n*** FATAL SIGNAL %d (si_code=%d) addr=%p tid=%ld thread=%s ***\n",
+                     sig, info ? info->si_code : -1, info ? info->si_addr : nullptr,
+                     static_cast<long>(gettid()), tn);
+    append_raw(fd, head, n > 0 ? static_cast<size_t>(n) : 0);
+
+    if (sig == SIGSYS && info && emulate_syscall(info->si_syscall)) {
+        log_emulated_syscall(info->si_syscall);
+        if (uctx) {
+            ucontext_t *uc = static_cast<ucontext_t *>(uctx);
+            const int nr = info->si_syscall;
+            if (nr == 236) { // get_mempolicy:这台设备是 UMA，报 node 0 / 默认策略
+                int *mode = reinterpret_cast<int *>(uc->uc_mcontext.regs[0]);
+                unsigned long *mask = reinterpret_cast<unsigned long *>(uc->uc_mcontext.regs[1]);
+                unsigned long maxnode = uc->uc_mcontext.regs[2];
+                unsigned long flags = uc->uc_mcontext.regs[4];
+                if (mode != nullptr) {
+                    *mode = 0;
+                }
+                // MPOL_F_NODE (2) means "return the node of addr" -> mode = 0
+                if (mask != nullptr && maxnode > 0 && (flags & 2) == 0) {
+                    *mask = 1;
+                }
+            }
+            // Report success and resume after svc #0. Returning -ENOSYS made the
+            // NativeAOT GC fail-fast (SIGABRT) right afterwards.
+            uc->uc_mcontext.regs[0] = 0;
+            uc->uc_mcontext.pc = reinterpret_cast<unsigned long>(info->si_call_addr) + 4;
+        }
+        g_in_handler = 0;
+        return;
+    }
+
+    if (sig == SIGSYS && info) {
+        // seccomp trap: the kernel tells us exactly which syscall was refused.
+        char sys[256];
+        int sn = snprintf(sys, sizeof(sys),
+                          "  SIGSYS: si_syscall=%d si_arch=%d si_call_addr=%p\n",
+                          info->si_syscall, info->si_arch, info->si_call_addr);
+        append_raw(fd, sys, sn > 0 ? static_cast<size_t>(sn) : 0);
+    }
+
+    if (uctx) {
+        const ucontext_t *uc = static_cast<const ucontext_t *>(uctx);
+        char regs[1024];
+        int rn = 0;
+#if defined(__aarch64__)
+        rn = snprintf(regs, sizeof(regs), "  pc=0x%lx lr=0x%lx sp=0x%lx pstate=0x%lx\n",
+                      static_cast<unsigned long>(uc->uc_mcontext.pc),
+                      static_cast<unsigned long>(uc->uc_mcontext.regs[30]),
+                      static_cast<unsigned long>(uc->uc_mcontext.sp),
+                      static_cast<unsigned long>(uc->uc_mcontext.pstate));
+        Dl_info pi{};
+        if (dladdr(reinterpret_cast<void *>(uc->uc_mcontext.pc), &pi) && pi.dli_fname) {
+            const char *b = strrchr(pi.dli_fname, '/');
+            rn += snprintf(regs + rn, sizeof(regs) - rn, "  pc in %s + 0x%lx\n",
+                           b ? b + 1 : pi.dli_fname,
+                           static_cast<unsigned long>(uc->uc_mcontext.pc -
+                                                      reinterpret_cast<uintptr_t>(pi.dli_fbase)));
+        }
+#else
+        rn = snprintf(regs, sizeof(regs), "  (no register dump for this arch)\n");
+#endif
+        append_raw(fd, regs, rn > 0 ? static_cast<size_t>(rn) : 0);
+
+        BtState st{fd, 0};
+        append_str(fd, "  backtrace (eh_frame, resolve against build/dist/sts2.so):\n");
+        _Unwind_Backtrace(bt_callback, &st);
+        fp_backtrace(fd, static_cast<const ucontext_t *>(uctx));
+    }
+
+    append_str(fd, "*** end of report ***\n");
+    if (fd != 2) {
+        close(fd);
+    }
+
+    // Re-raise so the platform fault logger still produces its own dump.
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+void rotate(const char *name) {
+    char cur[600], prev[600];
+    snprintf(cur, sizeof(cur), "%s/%s", g_files_dir, name);
+    snprintf(prev, sizeof(prev), "%s/%s.prev", g_files_dir, name);
+    if (access(cur, F_OK) == 0) {
+        unlink(prev);
+        rename(cur, prev);
+    }
+}
+
+void redirect_fd(const char *name, int target) {
+    char path[600];
+    snprintf(path, sizeof(path), "%s/%s", g_files_dir, name);
+    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (fd < 0) {
+        OH_LOG_WARN(LOG_APP, "open %{public}s failed: %{public}d", path, errno);
+        return;
+    }
+    if (dup2(fd, target) < 0) {
+        OH_LOG_WARN(LOG_APP, "dup2 %{public}s -> %{public}d failed", path, target);
+        close(fd);
+        return;
+    }
+    if (fd != target) {
+        close(fd);
+    }
+}
+
+} // namespace
+
+extern "C" void hsts_host_boot() {
+    // The OHOS app sandbox rejects the 256 GB virtual-address reservation the
+    // region GC makes by default (max(256 GB, 2*physical_mem)); mmap returns
+    // ENOMEM and GC init fails with E_OUTOFMEMORY before managed code runs.
+    // RhConfig parses these as HEX WITHOUT a 0x prefix. 4 GiB is plenty for
+    // StS2 and keeps the reservation inside the sandbox limit.
+    setenv("DOTNET_GCHeapHardLimit", "100000000", 1);
+    setenv("DOTNET_GCRegionRange", "100000000", 1);
+
+    int32_t written = 0;
+    if (OH_AbilityRuntime_ApplicationContextGetFilesDir(g_files_dir, sizeof(g_files_dir),
+                                                        &written) != 0 ||
+        written <= 0) {
+        OH_LOG_WARN(LOG_APP, "filesDir query failed, falling back to %{public}s", g_files_dir);
+    }
+    snprintf(g_crash_path, sizeof(g_crash_path), "%s/crash.txt", g_files_dir);
+
+    // Keep the previous run's evidence before truncating anything.
+    rotate("crash.txt");
+    redirect_fd("stdout.log", 1);
+    redirect_fd("stderr.log", 2);
+
+    // Alternate stack so a stack overflow still gets a report.
+    static char alt_stack[64 * 1024];
+    stack_t ss{};
+    ss.ss_sp = alt_stack;
+    ss.ss_size = sizeof(alt_stack);
+    sigaltstack(&ss, nullptr);
+
+    struct sigaction sa{};
+    sa.sa_sigaction = on_fatal_signal;
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESTART;
+    sigemptyset(&sa.sa_mask);
+    static const int kFatalSignals[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE,
+                                        SIGABRT, SIGSYS, SIGTRAP};
+    for (size_t i = 0; i < sizeof(kFatalSignals) / sizeof(kFatalSignals[0]); i++) {
+        int sig = kFatalSignals[i];
+        if (sigaction(sig, &sa, nullptr) != 0) {
+            OH_LOG_WARN(LOG_APP, "sigaction(%{public}d) failed", sig);
+        }
+    }
+
+    Dl_info self{};
+    dladdr(reinterpret_cast<void *>(&hsts_host_boot), &self);
+    OH_LOG_INFO(LOG_APP, "host boot: filesDir=%{public}s", g_files_dir);
+    OH_LOG_INFO(LOG_APP, "host boot: libentry=%{public}s", self.dli_fname ? self.dli_fname : "?");
+    OH_LOG_INFO(LOG_APP, "host boot: DOTNET_GCHeapHardLimit=100000000 (4 GiB, hex)");
+
+    char banner[768];
+    time_t now = time(nullptr);
+    struct tm tmv{};
+    localtime_r(&now, &tmv);
+    char stamp[32];
+    strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &tmv);
+    snprintf(banner, sizeof(banner),
+             "\n=== Hsts1 host boot %s (pid %ld) ===\n  filesDir=%s\n  crash.txt=%s\n  libentry=%s\n",
+             stamp, static_cast<long>(getpid()), g_files_dir, g_crash_path,
+             self.dli_fname ? self.dli_fname : "?");
+    append_str(1, banner);
+    append_str(2, banner);
+
+    // Verify the log files really exist where hdc will pull them from.
+    static const char *kEvidence[] = {"stdout.log", "stderr.log"};
+    for (size_t i = 0; i < sizeof(kEvidence) / sizeof(kEvidence[0]); i++) {
+        const char *name = kEvidence[i];
+        char p[600];
+        snprintf(p, sizeof(p), "%s/%s", g_files_dir, name);
+        struct stat st{};
+        OH_LOG_INFO(LOG_APP, "host boot: %{public}s %{public}s (%{public}lld bytes)", p,
+                    stat(p, &st) == 0 ? "ok" : "MISSING",
+                    stat(p, &st) == 0 ? static_cast<long long>(st.st_size) : 0LL);
+    }
+
+    // The official FMOD OpenHarmony build NEEDs libohaudio.so, which only
+    // exists in the system ndk directory that app namespaces do not inherit.
+    // Loading it by path before Godot initialises GDExtensions makes the
+    // NEEDED lookup resolve when libGodotFmod*.so is dlopen()ed later.
+    void *ohaudio = dlopen("/system/lib64/ndk/libohaudio.so", RTLD_NOW | RTLD_GLOBAL);
+    OH_LOG_INFO(LOG_APP, "host boot: libohaudio %{public}s", ohaudio ? "ok" : dlerror());
+}

@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>StS2Patcher</RootNamespace>
+    <AssemblyName>StS2Patcher</AssemblyName>
+    <!-- Build-time tool only; never shipped to the console. -->
+    <IsPublishable>true</IsPublishable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Mono.Cecil 0.11.5 reads and writes the assembly formats Roslyn emits
+         for net8/net9. Do not move to 0.12 pre-releases: the Rocks
+         SimplifyMacros/OptimizeMacros pair changed behaviour around short
+         branch forms, which is exactly what the weaver depends on. -->
+    <!-- Offline build: use the Mono.Cecil that ships inside ILLink.Tasks.
+         Restore-time PackageReference would need network access. -->
+    <Reference Include="Mono.Cecil">
+      <HintPath>$(MSBuildThisFileDirectory)../../third_party/monocecil/lib/netstandard2.0/Mono.Cecil.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Reference Include="Mono.Cecil.Rocks">
+      <HintPath>$(MSBuildThisFileDirectory)../../third_party/monocecil/lib/netstandard2.0/Mono.Cecil.Rocks.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+
+</Project>

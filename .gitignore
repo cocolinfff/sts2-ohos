@@ -1,0 +1,31 @@
+# Machine-specific paths
+hsts.env
+
+# Build outputs
+/build/
+/build-*/
+/downloads/
+/third_party/
+/generated-images/
+
+# Game-derived files (never commit these)
+host/assets/game_icon.png
+*.pck
+*.hap
+*.p7b
+*.p12
+*.cer
+*.so
+*.dll
+!scripts/**/*.c
+!scripts/**/*.cpp
+
+# Tooling
+__pycache__/
+*.pyc
+node_modules/
+/obj/
+/bin/
+*.log
+/.vs/
+.DS_Store
