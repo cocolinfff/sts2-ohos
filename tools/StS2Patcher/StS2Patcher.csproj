@@ -12,13 +12,14 @@
     <IsPublishable>true</IsPublishable>
   </PropertyGroup>
 
-  <ItemGroup>
-    <!-- Mono.Cecil 0.11.5 reads and writes the assembly formats Roslyn emits
-         for net8/net9. Do not move to 0.12 pre-releases: the Rocks
-         SimplifyMacros/OptimizeMacros pair changed behaviour around short
-         branch forms, which is exactly what the weaver depends on. -->
-    <!-- Offline build: use the Mono.Cecil that ships inside ILLink.Tasks.
-         Restore-time PackageReference would need network access. -->
+  <!-- Mono.Cecil 0.11.5 reads and writes the assembly formats Roslyn emits for
+       net8/net9. Do not move to 0.12 pre-releases: the Rocks
+       SimplifyMacros/OptimizeMacros pair changed behaviour around short branch
+       forms, which is exactly what the weaver depends on.
+
+       Prefer a vendored copy when present (offline builds), otherwise fall back
+       to NuGet so a fresh clone builds without extra setup. -->
+  <ItemGroup Condition="Exists('$(MSBuildThisFileDirectory)../../third_party/monocecil/lib/netstandard2.0/Mono.Cecil.dll')">
     <Reference Include="Mono.Cecil">
       <HintPath>$(MSBuildThisFileDirectory)../../third_party/monocecil/lib/netstandard2.0/Mono.Cecil.dll</HintPath>
       <Private>true</Private>
@@ -27,6 +28,10 @@
       <HintPath>$(MSBuildThisFileDirectory)../../third_party/monocecil/lib/netstandard2.0/Mono.Cecil.Rocks.dll</HintPath>
       <Private>true</Private>
     </Reference>
+  </ItemGroup>
+
+  <ItemGroup Condition="!Exists('$(MSBuildThisFileDirectory)../../third_party/monocecil/lib/netstandard2.0/Mono.Cecil.dll')">
+    <PackageReference Include="Mono.Cecil" Version="0.11.5" />
   </ItemGroup>
 
 </Project>

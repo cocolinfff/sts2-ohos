@@ -19,6 +19,12 @@
       <HintPath>$(Sts2DataDir)/Steamworks.NET.dll</HintPath>
     </Reference>
     <None Include="$(Sts2DataDir)/steam_api64.dll" Link="steam_api64.dll" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="steam_appid.txt" CopyToOutputDirectory="PreserveNewest" />
+
   </ItemGroup>
+
+  <!-- The app id is a constant in Program.cs; this file only tells SteamAPI_Init
+       which app it is running as. Generated rather than committed. -->
+  <Target Name="WriteSteamAppId" BeforeTargets="Build">
+    <WriteLinesToFile File="$(OutDir)steam_appid.txt" Lines="2868840" Overwrite="true" />
+  </Target>
 </Project>

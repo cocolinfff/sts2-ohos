@@ -28,6 +28,180 @@ public static class Program
     /// (case-insensitive), with its methods. For finding a patch target that
     /// has been renamed between game versions.
     /// </summary>
+    /// <summary>
+    /// Print the public surface of one type (or every type when "*"), one member
+    /// per line, in C#-ish form so it can be pasted into a compatible shim.
+    /// </summary>
+    private static int CheckShim(string gameAssembly, string originalAssembly, string shimAssembly)
+    {
+        var game = ModuleDefinition.ReadModule(gameAssembly);
+        var shim = ModuleDefinition.ReadModule(shimAssembly);
+        string target = Path.GetFileNameWithoutExtension(originalAssembly);
+
+        int ok = 0, missing = 0;
+        foreach (var r in game.GetMemberReferences())
+        {
+            var scope = r.DeclaringType?.Scope;
+            var name = scope switch
+            {
+                AssemblyNameReference anr => anr.Name,
+                ModuleDefinition md => md.Assembly.Name.Name,
+                _ => null,
+            };
+            if (name != target) continue;
+
+            var type = shim.GetType(GenericDefinitionName(r.DeclaringType!.FullName));
+            if (type is null)
+            {
+                Console.WriteLine($"  MISSING TYPE   {r.DeclaringType.FullName}");
+                missing++;
+                continue;
+            }
+
+            bool found;
+            if (r is MethodReference mr)
+            {
+                found = type.Methods.Any(m =>
+                    m.Name == mr.Name &&
+                    m.Parameters.Count == mr.Parameters.Count &&
+                    m.Parameters.Zip(mr.Parameters).All(p => SameType(p.First.ParameterType, p.Second.ParameterType)) &&
+                    SameType(m.ReturnType, mr.ReturnType));
+            }
+            else found = type.Fields.Any(f => f.Name == r.Name) || type.Properties.Any(pr => pr.Name == r.Name || "get_" + pr.Name == r.Name);
+
+            if (found) ok++;
+            else
+            {
+                var sig = r is MethodReference m2
+                    ? $"({string.Join(", ", m2.Parameters.Select(p => p.ParameterType.Name))}) -> {m2.ReturnType.Name}"
+                    : string.Empty;
+                Console.WriteLine($"  MISSING MEMBER {type.FullName}::{r.Name}{sig}");
+                missing++;
+            }
+        }
+
+        Console.WriteLine($"shim check: {ok} matched, {missing} missing");
+        return missing == 0 ? 0 : 5;
+    }
+
+    /// <summary>
+    /// "Callback`1&lt;X&gt;" -> "Callback`1": IL member references name constructed
+    /// generic types, while the module only contains the definition.
+    /// </summary>
+    /// <summary>
+    /// Structural type equality that treats a generic parameter as matching any
+    /// other: IL names them !0, the replacement names them T, and that
+    /// difference is not a mismatch.
+    /// </summary>
+    private static bool SameType(TypeReference a, TypeReference b)
+    {
+        if (a is GenericParameter || b is GenericParameter) return true;
+        if (a is ByReferenceType ra && b is ByReferenceType rb) return SameType(ra.ElementType, rb.ElementType);
+        if (a is ArrayType aa && b is ArrayType ab) return SameType(aa.ElementType, ab.ElementType);
+        if (a is GenericInstanceType ga && b is GenericInstanceType gb)
+            return ga.ElementType.FullName == gb.ElementType.FullName &&
+                   ga.GenericArguments.Count == gb.GenericArguments.Count &&
+                   ga.GenericArguments.Zip(gb.GenericArguments).All(x => SameType(x.First, x.Second));
+        return a.FullName == b.FullName;
+    }
+
+    private static string GenericDefinitionName(string fullName)
+    {
+        var sb = new System.Text.StringBuilder();
+        int depth = 0;
+        foreach (var c in fullName)
+        {
+            if (c == '<') { depth++; continue; }
+            if (c == '>') { depth--; continue; }
+            if (depth == 0) sb.Append(c);
+        }
+        return sb.ToString();
+    }
+
+    private static int DumpRefs(string assemblyPath, string targetAssembly)
+    {
+        var module = ModuleDefinition.ReadModule(assemblyPath);
+        var byType = new SortedDictionary<string, SortedSet<string>>();
+
+        foreach (var r in module.GetMemberReferences())
+        {
+            var scope = r.DeclaringType?.Scope;
+            var name = scope switch
+            {
+                AssemblyNameReference anr => anr.Name,
+                ModuleDefinition md       => md.Assembly.Name.Name,
+                _                         => null,
+            };
+            if (name != targetAssembly) continue;
+
+            var type = r.DeclaringType!.FullName;
+            if (!byType.TryGetValue(type, out var set))
+                byType[type] = set = new SortedSet<string>(StringComparer.Ordinal);
+            set.Add(r.Name);
+        }
+
+        foreach (var ar in module.AssemblyReferences.Where(a => a.Name == targetAssembly))
+            Console.WriteLine($"assembly ref     {ar.FullName}");
+
+        Console.WriteLine($"{Path.GetFileName(assemblyPath)} -> {targetAssembly}: " +
+                          $"{byType.Values.Sum(s => s.Count)} members in {byType.Count} types");
+        foreach (var (type, members) in byType)
+        {
+            Console.WriteLine();
+            Console.WriteLine($"{type}  ({members.Count})");
+            foreach (var m in members) Console.WriteLine($"    {m}");
+        }
+
+        return 0;
+    }
+
+    private static int DumpApi(string assemblyPath, string typePattern)
+    {
+        var module = ModuleDefinition.ReadModule(assemblyPath);
+        var types = module.Types.SelectMany(Flatten)
+            .Where(t => typePattern == "*" ||
+                        t.FullName == typePattern ||
+                        t.Name.Equals(typePattern, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(t => t.FullName)
+            .ToList();
+
+        if (types.Count == 0)
+        {
+            Console.Error.WriteLine($"no type matching '{typePattern}' in {assemblyPath}");
+            return 4;
+        }
+
+        foreach (var t in types)
+        {
+            Console.WriteLine($"{t.FullName}  [{(t.IsEnum ? "enum" : t.IsValueType ? "struct" : t.IsInterface ? "interface" : "class")}]");
+
+            foreach (var f in t.Fields.Where(f => f.IsPublic))
+                Console.WriteLine($"    field  {f.FieldType.Name} {f.Name}");
+
+            foreach (var p in t.Properties)
+                Console.WriteLine($"    prop   {p.PropertyType.Name} {p.Name}");
+
+            foreach (var m in t.Methods.Where(m => m.IsPublic))
+            {
+                var ps = string.Join(", ", m.Parameters.Select(p =>
+                    $"{(p.IsOut ? "out " : p.ParameterType is ByReferenceType ? "ref " : "")}{p.ParameterType.Name} {p.Name}"));
+                Console.WriteLine($"    method {m.ReturnType.Name} {m.Name}({ps})");
+            }
+
+            Console.WriteLine();
+        }
+
+        return 0;
+    }
+
+    private static IEnumerable<TypeDefinition> Flatten(TypeDefinition t)
+    {
+        yield return t;
+        foreach (var nested in t.NestedTypes)
+        foreach (var inner in Flatten(nested))
+            yield return inner;
+    }
+
     private static int ListTypes(string gameDir, string pattern)
     {
         var resolver = new DefaultAssemblyResolver();
@@ -241,6 +415,10 @@ public static class Program
     {
         string? gameDir = null, patchAsm = null, outDir = null, listPattern = null;
         string? dumpPattern = null;
+        string? apiAsm = null, apiType = null;
+        string? refsAsm = null, refsFrom = null;
+        string? shimOut = null;
+        string? checkShim = null;
         bool strict = false, bootstrapInfo = false;
 
         for (int i = 0; i < args.Length; i++)
@@ -255,6 +433,25 @@ public static class Program
                 case "--list-types": listPattern = args[++i]; break;
                 case "--dump-il": dumpPattern = args[++i]; break;
                 case "--bootstrap-info": bootstrapInfo = true; break;
+                // Signature dump for an arbitrary assembly. Writing a drop-in
+                // replacement for a third-party library (Steamworks.NET, for the
+                // Steam relay) means reproducing its exact public surface, and
+                // guessing at `ref`/`IntPtr` details from memory wastes builds.
+                // What a game assembly actually uses from another assembly.
+                // A drop-in replacement only has to implement this subset, and
+                // that difference is large: Steamworks.NET exposes 1500+
+                // members, the game calls 24 of them.
+                case "--emit-shim": shimOut   = args[++i]; break;
+                // Verify a replacement assembly really answers every call the
+                // game makes, signature included. A missing overload surfaces
+                // on device as MissingMethodException halfway through boot.
+                case "--check-shim": checkShim = args[++i]; break;
+                case "--refs":      refsAsm     = args[++i];
+                                    refsFrom    = i + 1 < args.Length ? args[++i] : "sts2.dll";
+                                    break;
+                case "--api":       apiAsm      = args[++i];
+                                    apiType     = i + 1 < args.Length ? args[++i] : "*";
+                                    break;
                 default:
                     Console.Error.WriteLine($"unknown argument: {args[i]}");
                     return 2;
@@ -285,6 +482,40 @@ public static class Program
             }
             return DumpIl(gameDir, dumpPattern);
         }
+
+        if (checkShim is not null)
+        {
+            if (gameDir is null)
+            {
+                Console.Error.WriteLine("--check-shim also needs --game <dir>");
+                return 2;
+            }
+            return CheckShim(Path.Combine(gameDir, "sts2.dll"), Path.Combine(gameDir, "Steamworks.NET.dll"), checkShim);
+        }
+
+        if (shimOut is not null)
+        {
+            if (gameDir is null)
+            {
+                Console.Error.WriteLine("--emit-shim also needs --game <dir>");
+                return 2;
+            }
+            var target = Path.Combine(gameDir, "Steamworks.NET.dll");
+            return ShimEmitter.Emit(target, Path.Combine(gameDir, "sts2.dll"), shimOut);
+        }
+
+        if (refsAsm is not null)
+        {
+            if (gameDir is null)
+            {
+                Console.Error.WriteLine("--refs also needs --game <dir>");
+                return 2;
+            }
+            return DumpRefs(Path.Combine(gameDir, refsFrom ?? "sts2.dll"), refsAsm);
+        }
+
+        if (apiAsm is not null)
+            return DumpApi(apiAsm, apiType ?? "*");
 
         if (bootstrapInfo)
         {
