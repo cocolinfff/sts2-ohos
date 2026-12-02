@@ -58,6 +58,16 @@ VIRTUAL_FILES = {
     "hsts_render_scale.gd": ROOT / "scripts" / "ohos_render_scale.gd",
 }
 
+# release_info.json tells the game its own version ("v0.114.0"). The desktop
+# build ships it next to the executable; OS.GetExecutablePath() points inside
+# the HAP here, which is read-only, and without it the game reports "UNKNOWN"
+# and every multiplayer join fails with VERSION_MISMATCH. ReleaseInfoPatches
+# makes the game look at res://release_info.json, so the file is injected
+# into the pack straight from the install being ported.
+_game_dir = os.environ.get("STS2_DIR", "")
+if _game_dir and (Path(_game_dir) / "release_info.json").is_file():
+    VIRTUAL_FILES["release_info.json"] = Path(_game_dir) / "release_info.json"
+
 # Library paths inside the HAP (relative to res:// == HAP rawfile root).
 OHOS_LIB_DIR = "res://libs/arm64-v8a"
 FMOD_LIB = "libGodotFmod.android.template_release.arm64.so"
