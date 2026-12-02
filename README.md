@@ -18,6 +18,7 @@
 | 触屏输入 | ✅ | 引擎把 touch 当鼠标 |
 | 触控板 / 鼠标输入 | ✅ | 宿主层去重 + 掩码修正（见下文） |
 | 渲染倍率 / 特效密度 | ✅ | 游戏内「设置 → 图形」新增两项滑条 |
+| 开发者控制台 | ✅ | 默认开启，游戏内按 `` ` `` 呼出（见下） |
 | 性能 | 可玩 | 60 fps 稳态；首次出现的界面/动画有 GPU 管线编译卡顿，已启用管线缓存持久化 |
 
 ---
@@ -161,7 +162,25 @@ python scripts/build_hap.py
 `host/assets/game_icon.png`，已被 `.gitignore` 忽略，不入库）。没有游戏文件时回落到
 仓库自带的占位图，方便贡献者编译。
 
-## 5. 已知限制
+## 5. 开发者控制台
+
+游戏自带一个调试控制台（`res://scenes/debug/dev_console.tscn`），由
+`settings.save` 里的 `full_console` 决定是否为“完整模式”。桌面上的做法是关闭
+游戏后手动编辑 `%APPDATA%/SlayTheSpire2/steam/settings.save`；OHOS 上这个文件在
+应用沙箱里，所以移植层在 **引擎启动之前** 直接把它补上：
+
+- `host/overrides/.../crash_guard.cpp`：`hsts_host_boot()` 里文本级插入
+  `"full_console": true`（`default/` 与 `modded/` 两个存档根都处理）。
+  必须是文本插入：整体重新序列化会让游戏判定存档损坏并改名为
+  `settings.*.UNR.corrupt`。
+- `scripts/ohos_render_scale.gd`：同一逻辑的兜底——新装应用还没有
+  `settings.save` 时，启动后每 10 秒重试一次（最多 3 分钟）。
+
+游戏内按 `` ` ``（或 `'`、`*`、`^`、`Shift+8`）呼出，这是从 IL 里确认的按键集合
+（`NDevConsole._Input`）。想关掉就删除 settings 里的 `full_console`，
+并在 `user://hsts_render_scale.cfg` 设 `full_console=false`。
+
+## 6. 已知限制
 
 - **首次出现的界面/动画会卡顿**：Vulkan 管线在 Maleoon GPU 上首帧编译需要
   100–150 ms。仓库已开启管线缓存持久化（`save_chunk_size_mb=0.25`，否则
@@ -173,7 +192,7 @@ python scripts/build_hap.py
   “鼠标”的替身，游戏内的手柄提示不会出现。
 - Sentry 被移除（无 OHOS 构建），崩溃取证由宿主层 `crash.txt` 承担。
 
-## 6. 许可
+## 7. 许可
 
 本仓库代码以 **MIT** 发布，见 `LICENSE`。**不包含**任何游戏本体或第三方二进制，
 第三方组件与商标声明见 `NOTICE.md`。

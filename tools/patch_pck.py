@@ -385,11 +385,57 @@ def verify():
     return 0 if ok else 1
 
 
+def refresh_virtuals(out: Path) -> int:
+    """Re-write only the injected virtual files inside an already-patched PCK.
+
+    Needed when the source PCK is no longer available (e.g. Steam moved on to a
+    newer build) but a GDScript autoload changed: the entry list stays the same,
+    so the directory is rewritten in place and the new payload is appended.
+    """
+    if not out.is_file():
+        sys.exit(f"!! {out} missing")
+    with out.open("r+b") as f:
+        hdr = read_header(f)
+        count, raw, entries = parse_dir(f, hdr)
+        by_path = {e["path"]: e for e in entries}
+        append_pos = hdr["file_size"]
+        new_dir = bytearray(raw)
+        for name, src in VIRTUAL_FILES.items():
+            if name not in by_path:
+                sys.exit(f"!! {name} not in {out.name} -- run a full patch instead")
+            e = by_path[name]
+            data = src.read_bytes()
+            pad = (4 - (append_pos % 4)) % 4
+            if pad:
+                f.seek(append_pos); f.write(bytes(pad)); append_pos += pad
+            f.seek(append_pos)
+            f.write(data)
+            new_off = append_pos - hdr["file_base"]
+            (plen,) = struct.unpack_from("<I", raw, e["start"])
+            padded = (plen + 3) & ~3
+            off_pos = e["start"] + 4 + padded
+            struct.pack_into("<Q", new_dir, off_pos, new_off)
+            struct.pack_into("<Q", new_dir, off_pos + 8, len(data))
+            new_dir[off_pos + 16:off_pos + 32] = hashlib.md5(data).digest()
+            append_pos += len(data)
+            print(f"  refreshed {name} ({len(data)} bytes @ {new_off:#x})")
+        f.seek(hdr["dir_off"])
+        f.write(new_dir)
+        f.flush()
+    print(f"  ok {out}")
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--verify", action="store_true", help="verify an already-built patched PCK")
+    ap.add_argument("--refresh-virtuals", action="store_true",
+                    help="re-inject the virtual files into an already patched PCK")
+    ap.add_argument("--out", type=Path, default=OUT, help="patched PCK to write/refresh")
     args = ap.parse_args()
+    if args.refresh_virtuals:
+        return refresh_virtuals(args.out)
     return verify() if args.verify else build()
 
 

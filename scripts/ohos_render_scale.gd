@@ -16,6 +16,7 @@ const CONFIG_PATH := "user://hsts_render_scale.cfg"
 const CONFIG_SECTION := "hsts"
 const CONFIG_SCALE := "render_scale"
 const CONFIG_VFX := "vfx_density"
+const CONFIG_CONSOLE := "full_console"
 const CHOICES := [0.25, 0.5, 0.75, 1.0]
 const DEFAULT_SCALE := 0.5
 const DEFAULT_VFX := 1.0
@@ -39,6 +40,7 @@ var _rows_added := false
 
 func _ready() -> void:
 	_load_config()
+	_enable_dev_console()
 	_apply_scale(_scale)
 	_apply_density()
 	get_tree().node_added.connect(_on_node_added)
@@ -85,6 +87,13 @@ func _process(delta: float) -> void:
 				int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)),
 				int(Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)),
 				_worst_at])
+	if not _console_done:
+		_console_timer += delta
+		if _console_timer >= CONSOLE_RETRY_S and _console_retries < CONSOLE_RETRY_MAX:
+			_console_retries += 1
+			_console_timer = 0.0
+			_enable_dev_console()
+
 	_perf_t += delta
 	if _perf_t < PERF_INTERVAL:
 		return
@@ -182,6 +191,67 @@ func _dump_control(node: Node, indent: String) -> void:
 	for child in c.get_children():
 		_dump_control(child, indent + "  ")
 
+# ------------------------------------------------------- developer console
+# The game ships a dev console (res://scenes/debug/dev_console.tscn) gated by
+# `full_console` in settings.save. On desktop the usual way to turn it on is to
+# edit %APPDATA%/SlayTheSpire2/steam/settings.save by hand (see the community
+# wiki); on OpenHarmony the file lives in the app sandbox, so this autoload
+# flips the flag at boot -- before the game loads its settings.
+#
+# The console then toggles with the ` key: host/overrides ... Index.ets maps
+# KEYCODE_GRAVE to Key::QUOTELEFT, which is what the game listens for.
+const DEFAULT_CONSOLE := true
+
+var _full_console := DEFAULT_CONSOLE
+var _console_done := false
+var _console_timer := 0.0
+var _console_retries := 0
+const CONSOLE_RETRY_S := 10.0
+const CONSOLE_RETRY_MAX := 18
+
+func _enable_dev_console() -> void:
+	if not _full_console or _console_done:
+		return
+	var found := false
+	for root in ["user://default", "user://modded"]:
+		var profiles := DirAccess.open(root)
+		if profiles == null:
+			continue
+		for profile in profiles.get_directories():
+			found = _patch_settings(root.path_join(profile).path_join("settings.save")) or found
+	if not found:
+		# settings.save appears on the first quit/change; retry from _process.
+		_console_timer = 0.0
+
+
+## Returns true when a settings file existed (patched, or already carrying the key).
+func _patch_settings(path: String) -> bool:
+	if not FileAccess.file_exists(path):
+		return false
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return true
+	var text := f.get_as_text()
+	f.close()
+	if text.contains("\"full_console\""):
+		_console_done = true
+		return true
+	var brace := text.find("{")
+	if brace < 0:
+		return true
+	# Textual insert: the game rejects a re-serialised file and renames it to
+	# *.UNR.corrupt, so never round-trip the JSON here.
+	var patched := text.substr(0, brace + 1) + "\n  \"full_console\": true," + text.substr(brace + 1)
+	var w := FileAccess.open(path, FileAccess.WRITE)
+	if w == null:
+		return true
+	w.store_string(patched)
+	w.close()
+	_console_done = true
+	print("[hsts] dev console enabled (%s)" % path)
+	return true
+
+
 # ---------------------------------------------------------------- config
 
 func _load_config() -> void:
@@ -190,12 +260,14 @@ func _load_config() -> void:
 		return
 	_scale = clampf(float(cfg.get_value(CONFIG_SECTION, CONFIG_SCALE, DEFAULT_SCALE)), 0.1, 1.0)
 	_vfx_density = clampf(float(cfg.get_value(CONFIG_SECTION, CONFIG_VFX, DEFAULT_VFX)), 0.1, 1.0)
+	_full_console = bool(cfg.get_value(CONFIG_SECTION, CONFIG_CONSOLE, DEFAULT_CONSOLE))
 
 func _save_config() -> void:
 	var cfg := ConfigFile.new()
 	cfg.load(CONFIG_PATH)
 	cfg.set_value(CONFIG_SECTION, CONFIG_SCALE, _scale)
 	cfg.set_value(CONFIG_SECTION, CONFIG_VFX, _vfx_density)
+	cfg.set_value(CONFIG_SECTION, CONFIG_CONSOLE, _full_console)
 	cfg.save(CONFIG_PATH)
 
 # ---------------------------------------------------------------- apply

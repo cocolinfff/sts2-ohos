@@ -29,6 +29,8 @@
 #include <unwind.h>
 
 #include <cerrno>
+#include <dirent.h>
+#include <string>
 #include <cstdint>
 #include <cstdlib>
 #include <cstdio>
@@ -307,6 +309,67 @@ void redirect_fd(const char *name, int target) {
 
 } // namespace
 
+// --------------------------------------------------------------- game settings
+//
+// The game's dev console is gated by `full_console` in settings.save (the
+// desktop recipe is to add that key by hand while the game is closed). On
+// OpenHarmony the file lives inside the sandbox, and by the time Godot autoloads
+// run the game has already read it -- so the flag has to be in place before
+// godot_init(). This runs from hsts_host_boot() and edits the file textually:
+// re-serialising it (godot's JSON.stringify) makes the game treat it as corrupt
+// and rename it to *.UNR.corrupt, so the original bytes must be preserved.
+// The flag also makes the game switch its save root from `default/` to
+// `modded/` (per the official docs), so both roots are patched: whichever one
+// the current profile lives in gets the key.
+void enable_dev_console_in(const std::string &root)
+{
+    DIR *dir = opendir(root.c_str());
+    if (!dir) {
+        return;
+    }
+    while (dirent *ent = readdir(dir)) {
+        if (ent->d_name[0] == '.') {
+            continue;
+        }
+        const std::string path = root + "/" + ent->d_name + "/settings.save";
+        FILE *f = fopen(path.c_str(), "rb");
+        if (!f) {
+            continue;
+        }
+        std::string text;
+        char buf[4096];
+        size_t n = 0;
+        while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
+            text.append(buf, n);
+        }
+        fclose(f);
+        if (text.find("\"full_console\"") != std::string::npos) {
+            continue;
+        }
+        const size_t brace = text.find('{');
+        if (brace == std::string::npos) {
+            OH_LOG_WARN(LOG_APP, "dev console: %{public}s has no object", path.c_str());
+            continue;
+        }
+        text.insert(brace + 1, "\n  \"full_console\": true,");
+        FILE *w = fopen(path.c_str(), "wb");
+        if (!w) {
+            continue;
+        }
+        fwrite(text.data(), 1, text.size(), w);
+        fclose(w);
+        OH_LOG_INFO(LOG_APP, "dev console enabled in %{public}s", path.c_str());
+    }
+    closedir(dir);
+}
+
+void enable_dev_console()
+{
+    for (const char *root : {"default", "modded"}) {
+        enable_dev_console_in(std::string(g_files_dir) + "/" + root);
+    }
+}
+
 extern "C" void hsts_host_boot() {
     // The OHOS app sandbox rejects the 256 GB virtual-address reservation the
     // region GC makes by default (max(256 GB, 2*physical_mem)); mmap returns
@@ -323,6 +386,9 @@ extern "C" void hsts_host_boot() {
         OH_LOG_WARN(LOG_APP, "filesDir query failed, falling back to %{public}s", g_files_dir);
     }
     snprintf(g_crash_path, sizeof(g_crash_path), "%s/crash.txt", g_files_dir);
+
+    // Settings are read by the game before any autoload runs (see enable_dev_console).
+    enable_dev_console();
 
     // Keep the previous run's evidence before truncating anything.
     rotate("crash.txt");
