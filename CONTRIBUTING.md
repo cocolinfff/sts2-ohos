@@ -20,8 +20,8 @@ Thanks for helping! A few ground rules keep this port legal and reproducible.
   the numbers to `docs/PERFORMANCE.md`.
 - Reducing the first-use Vulkan pipeline hitch (screen prewarming, pipeline
   cache tuning).
-- Cleaning up `scripts/fmod-ohos/` — the Android-library experiment is dead
-  code kept only as documentation; a `docs/` write-up would let us delete it.
+- Documenting the dead ends we already paid for (Android FMOD libraries,
+  OpenSL/AAudio shims) so nobody repeats them.
 - Documentation: every "myth" you had to disprove while porting belongs in
   `docs/`.
 

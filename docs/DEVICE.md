@@ -18,7 +18,7 @@
 - 当前设备实测：`hdc list targets -v` →
   `10.126.126.2:40483  TCP  Connected`（**本来就是 TCP**，无需再 tconn）；
   `2in1 / API 26 / arm64-v8a / OpenHarmony-7.0.0.130`，
-  UDID `41C2129C7437587774E02BB166BC2365AE3DB3D010DE49AA0076CDB2F69040CA`。
+  UDID `<DEVICE_UDID>`。
 - **无网络传输支持**：脚本不含任何上传/远程服务；换无线调试只需补 tconn。
 
 ## 五条命令链（按执行顺序）

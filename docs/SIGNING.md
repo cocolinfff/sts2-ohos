@@ -35,7 +35,7 @@
 2. profile 的 `acls.allowed-acls` 必须含
    `ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY`（否则降级 `-Xint`）。
 3. debug profile 的 `debug-info.device-ids` 含本机 UDID
-   （`hdc shell bm get --udid`，已知 `41C2129C7437587774E02BB166BC2365AE3DB3D010DE49AA0076CDB2F69040CA`）。
+   （`hdc shell bm get --udid`，已知 `<DEVICE_UDID>`）。
 
 然后：
 
