@@ -29,15 +29,39 @@ public static class PlatformPatches
     // the weave offers no "before everything" hook and the culture must be set
     // before LocManager's constructor. It is idempotent, so whichever runs
     // first wins and the rest are free.
+    // The port now talks to a real Steam client -- proxied over the LAN by
+    // HstsRelay on the PC (see docs/STEAM-BRIDGE.md). So this no longer skips
+    // the method: it only installs the culture, then lets the game's own Steam
+    // bring-up run against the shim.
+    //
+    // AstcOverlay.Ensure() is Switch/Tegra-X1-specific (S3TC->ASTC texture
+    // conversion). The OpenHarmony 2in1 GPU samples desktop BCn formats
+    // directly, so it is deliberately NOT called here.
     [SwitchPrefix("MegaCrit.Sts2.Core.Nodes.NGame", "InitializePlatform")]
     public static bool InitializePlatform(ref Task<bool> __result)
     {
         SwitchCulture.Ensure();
-        // AstcOverlay.Ensure() is Switch/Tegra-X1-specific (S3TC->ASTC texture
-        // conversion). The OpenHarmony 2in1 GPU samples desktop BCn formats
-        // directly, so it is deliberately NOT called here.
+        // Returning true means "run the original body", so __result is left
+        // alone; the parameter exists because the weaver cannot prove a
+        // bool-returning prefix never skips.
+        _ = __result;
+        return true;
+    }
 
-        __result = Task.FromResult(true);
+    // Without Steam the game shows a modal "Steam failed to initialise" popup
+    // whose only button quits. That is right for a Steam build and wrong for a
+    // handheld that may simply not have the relay running, so a failed
+    // initialisation is reported as success and the game continues offline --
+    // exactly what the previous skip-everything patch achieved, but now only
+    // when there really is nothing to talk to.
+    [SwitchPrefix("MegaCrit.Sts2.Core.Platform.Steam.SteamInitializer", "Initialize")]
+    public static bool SteamInitialize(ref bool __result)
+    {
+        SwitchCulture.Ensure();
+        if (Steamworks.SteamAPI.IsSteamRunning()) return true;   // run the real bring-up
+
+        SwitchLog.Info("no steam relay reachable -- continuing without Steam");
+        __result = true;
         return false;
     }
 

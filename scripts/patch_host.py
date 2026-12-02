@@ -305,6 +305,38 @@ def patch_index_mp_host() -> None:
     print("  Index.ets: mp_host staging")
 
 
+def patch_manifest() -> None:
+    """Declare INTERNET so the ENet/LAN path can open sockets.
+
+    The Godot template ships `"requestPermissions": []`, and on OpenHarmony a
+    missing `ohos.permission.INTERNET` makes socket() fail. The symptom is not
+    an error but an ENet connection timeout, because sendto failures are
+    swallowed by the transport.
+    """
+    path = HOST / "entry" / "src" / "main" / "module.json5"
+    if not path.is_file():
+        fail(f"{path} missing")
+    text = path.read_text(encoding="utf-8")
+    if "ohos.permission.INTERNET" in text:
+        return
+    nl = chr(10)
+    perm = nl.join([
+        "      {",
+        "        \"name\": \"ohos.permission.INTERNET\"",
+        "      }",
+    ])
+    marker = '"requestPermissions": [],'
+    if marker in text:
+        text = text.replace(
+            marker, '"requestPermissions": [' + nl + perm + nl + "    ],", 1)
+    else:
+        marker2 = '"requestPermissions": ['
+        if marker2 not in text:
+            fail("module.json5 has no requestPermissions field")
+        text = text.replace(marker2, marker2 + nl + perm + ",", 1)
+    path.write_text(text, encoding="utf-8")
+    print("  module.json5: + ohos.permission.INTERNET")
+
 def main() -> int:
     if not (HOST / "entry").is_dir():
         fail(f"{HOST} is not an unpacked template -- run build_hap.py without --skip-unpack")
@@ -314,8 +346,24 @@ def main() -> int:
     patch_index_ets()
     patch_index_dedupe()
     patch_index_mp_host()
+    patch_index_net_panel()
+    patch_manifest()
     return 0
 
+
+def patch_index_net_panel() -> None:
+    """Add the relay address / reachability overlay (see scripts/net_panel/)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from net_panel import patch as net_panel_patch
+
+    src = HOST / "entry" / "src" / "main" / "ets" / "pages" / "Index.ets"
+    if not src.is_file():
+        fail(f"{src} missing")
+    try:
+        if net_panel_patch.patch(src):
+            print("  Index.ets: multiplayer panel added")
+    except Exception as exc:                      # noqa: BLE001 - build-time check
+        fail(f"net panel: {exc}")
 
 if __name__ == "__main__":
     sys.exit(main())

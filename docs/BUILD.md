@@ -85,6 +85,7 @@ python scripts/build_fmod.py      # -> build/hap-payload/libGodotFmod....
 ## 4. 程序集（WSL）
 
 ```bash
+python scripts/build_shim.py           # Steam 替代程序集 + 烘入中转地址
 wsl -e bash scripts/weave-and-aot.sh
 ```
 

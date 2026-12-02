@@ -1,0 +1,81 @@
+// state.ets.txt -- spliced into the port's Index.ets struct, just above build().
+//
+// Kept as a separate file because it is ArkTS embedded in a Python patcher: as a
+// Python string literal it would need every quote and newline escaped twice, and
+// that is exactly how the previous attempt corrupted patch_host.py.
+
+  // HSTS_NET_PANEL -- relay address and reachability, independent of the game.
+  @State netPanelOpen: boolean = false
+  @State netHost: string = ''
+  @State netDraft: string = ''
+  @State netStatus: string = '未测试'
+  @State netOk: boolean = false
+
+  readNetHost() {
+    try {
+      const path = this.context.filesDir + '/mp_host.txt'
+      const file = fileIo.openSync(path, fileIo.OpenMode.READ_ONLY)
+      const buffer = new ArrayBuffer(256)
+      const read = fileIo.readSync(file.fd, buffer)
+      fileIo.closeSync(file)
+      let text = ''
+      const bytes = new Uint8Array(buffer, 0, read)
+      for (let i = 0; i < bytes.length; i++) {
+        if (bytes[i] == 10) {
+          break
+        }
+        text += String.fromCharCode(bytes[i])
+      }
+      this.netHost = text.trim()
+    } catch (e) {
+      this.netHost = ''
+    }
+    this.netDraft = this.netHost
+  }
+
+  // A plain TCP connect to the relay port. It cannot prove the Steam relay
+  // accepted us (that happens inside the game), but it separates "address is
+  // wrong or unreachable" from "game-side problem", which is the question worth
+  // answering when setting up a virtual LAN.
+  testNetHost() {
+    let host = this.netDraft.trim()
+    let port = 33772
+    const colon = host.indexOf(':')
+    if (colon > 0) {
+      port = Number(host.substring(colon + 1))
+      host = host.substring(0, colon)
+    }
+    if (host.length == 0) {
+      this.netOk = false
+      this.netStatus = '请先填写地址'
+      return
+    }
+    this.netStatus = '连接中...'
+    const tcp: socket.TCPSocket = socket.constructTCPSocketInstance()
+    tcp.connect({ address: { address: host, port: port, family: 1 }, timeout: 2500 })
+      .then(() => {
+        this.netOk = true
+        this.netStatus = '中转可连接 (' + host + ':' + port + ')'
+        tcp.close()
+      })
+      .catch((err: Error) => {
+        this.netOk = false
+        this.netStatus = '连不上 (' + host + ':' + port + '): ' + err.message
+      })
+  }
+
+  saveNetHost() {
+    try {
+      const path = this.context.filesDir + '/mp_host.txt'
+      const file = fileIo.openSync(path, fileIo.OpenMode.CREATE |
+        fileIo.OpenMode.TRUNC | fileIo.OpenMode.WRITE_ONLY)
+      fileIo.writeSync(file.fd, this.netDraft.trim() + String.fromCharCode(10))
+      fileIo.closeSync(file)
+      this.netHost = this.netDraft.trim()
+      this.netStatus = '已保存，重启游戏后生效'
+      this.netOk = true
+    } catch (err) {
+      this.netOk = false
+      this.netStatus = '保存失败（沙箱路径不可写）'
+    }
+  }

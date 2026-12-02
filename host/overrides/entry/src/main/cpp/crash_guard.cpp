@@ -30,6 +30,7 @@
 
 #include <cerrno>
 #include <dirent.h>
+#include <functional>
 #include <string>
 #include <cstdint>
 #include <cstdlib>
@@ -321,53 +322,78 @@ void redirect_fd(const char *name, int target) {
 // The flag also makes the game switch its save root from `default/` to
 // `modded/` (per the official docs), so both roots are patched: whichever one
 // the current profile lives in gets the key.
-void enable_dev_console_in(const std::string &root)
+bool patch_settings_file(const std::string &path)
 {
-    DIR *dir = opendir(root.c_str());
-    if (!dir) {
-        return;
+    FILE *f = fopen(path.c_str(), "rb");
+    if (!f) {
+        return false;
     }
-    while (dirent *ent = readdir(dir)) {
-        if (ent->d_name[0] == '.') {
-            continue;
-        }
-        const std::string path = root + "/" + ent->d_name + "/settings.save";
-        FILE *f = fopen(path.c_str(), "rb");
-        if (!f) {
-            continue;
-        }
-        std::string text;
-        char buf[4096];
-        size_t n = 0;
-        while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
-            text.append(buf, n);
-        }
-        fclose(f);
-        if (text.find("\"full_console\"") != std::string::npos) {
-            continue;
-        }
-        const size_t brace = text.find('{');
-        if (brace == std::string::npos) {
-            OH_LOG_WARN(LOG_APP, "dev console: %{public}s has no object", path.c_str());
-            continue;
-        }
-        text.insert(brace + 1, "\n  \"full_console\": true,");
-        FILE *w = fopen(path.c_str(), "wb");
-        if (!w) {
-            continue;
-        }
-        fwrite(text.data(), 1, text.size(), w);
-        fclose(w);
-        OH_LOG_INFO(LOG_APP, "dev console enabled in %{public}s", path.c_str());
+    std::string text;
+    char buf[4096];
+    size_t n = 0;
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
+        text.append(buf, n);
     }
-    closedir(dir);
+    fclose(f);
+
+    if (text.find("\"full_console\"") != std::string::npos) {
+        return false;
+    }
+    const size_t brace = text.find('{');
+    if (brace == std::string::npos) {
+        OH_LOG_WARN(LOG_APP, "dev console: %{public}s has no object", path.c_str());
+        return false;
+    }
+
+    text.insert(brace + 1, "\n  \"full_console\": true,");
+
+    FILE *w = fopen(path.c_str(), "wb");
+    if (!w) {
+        return false;
+    }
+    fwrite(text.data(), 1, text.size(), w);
+    fclose(w);
+    OH_LOG_INFO(LOG_APP, "dev console enabled in %{public}s", path.c_str());
+    return true;
 }
 
 void enable_dev_console()
 {
-    for (const char *root : {"default", "modded"}) {
-        enable_dev_console_in(std::string(g_files_dir) + "/" + root);
-    }
+    // Every save root, whatever its shape: `default/<n>/`, `modded/<n>/`, and
+    // once Steam is available `steam/<steamid>/profile1/`. Enabling Steam moved
+    // the live settings file out of `default/`, and a fixed list of roots
+    // silently stopped patching the one the game actually reads.
+    int patched = 0;
+    std::function<void(const std::string &, int)> walk = [&](const std::string &dir, int depth) {
+        if (depth > 3) {
+            return;
+        }
+        DIR *d = opendir(dir.c_str());
+        if (!d) {
+            return;
+        }
+        while (dirent *ent = readdir(d)) {
+            if (ent->d_name[0] == '.') {
+                continue;
+            }
+            const std::string path = dir + "/" + ent->d_name;
+            struct stat st {};
+            if (stat(path.c_str(), &st) != 0) {
+                continue;
+            }
+            if (S_ISDIR(st.st_mode)) {
+                walk(path, depth + 1);
+            } else if (ent->d_name == std::string("settings.save")) {
+                if (patch_settings_file(path)) {
+                    patched++;
+                }
+            }
+        }
+        closedir(d);
+    };
+
+    walk(g_files_dir, 0);
+    OH_LOG_INFO(LOG_APP, "dev console: %{public}d settings file(s) patched", patched);
 }
 
 // --------------------------------------------------------------- LAN multiplayer
@@ -438,6 +464,10 @@ extern "C" void hsts_host_boot() {
         OH_LOG_WARN(LOG_APP, "filesDir query failed, falling back to %{public}s", g_files_dir);
     }
     snprintf(g_crash_path, sizeof(g_crash_path), "%s/crash.txt", g_files_dir);
+
+    // Managed code cannot discover the sandbox on its own, and the Steam shim
+    // wants somewhere durable to explain itself.
+    setenv("HSTS_FILES_DIR", g_files_dir, 1);
 
     // Settings are read by the game before any autoload runs (see enable_dev_console).
     enable_dev_console();

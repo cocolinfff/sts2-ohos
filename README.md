@@ -66,7 +66,9 @@ scripts/
   build_spine.py          Spine 4.2 GDExtension（OHOS arm64）
   build_fmod.py           godot-fmod 6.1.0 绑定（OHOS arm64）
   fmod-ohos/fetch_fmod.py 用 FMOD 账号拉官方 OpenHarmony 包
-  weave-and-aot.sh        程序集织入 + NativeAOT 交叉编译 → sts2.so
+  weave-and-aot.sh        程序集织入 + 换入 Steam 替代程序集 + NativeAOT → sts2.so
+  build_shim.py           生成并编译 Steamworks.NET 替代程序集
+  net_panel/              应用内「联机」面板的 ArkTS 片段 + 注入器
   keep_modules_section.py 保留 NativeAOT 的 registry 段
   native/syscall_shim.cpp seccomp 下 get_mempolicy 等 syscall 兼容
   patch_host.py           宿主层补丁（崩溃取证、输入、CMAKE）
@@ -171,7 +173,8 @@ python scripts/build_hap.py
 应用沙箱里，所以移植层在 **引擎启动之前** 直接把它补上：
 
 - `host/overrides/.../crash_guard.cpp`：`hsts_host_boot()` 里文本级插入
-  `"full_console": true`（`default/` 与 `modded/` 两个存档根都处理）。
+  `"full_console": true`（递归扫所有存档根：`default/`、`modded/`，以及开启
+  Steam 后的 `steam/<steamid>/`——固定列表会在存档根变化时静默失效）。
   必须是文本插入：整体重新序列化会让游戏判定存档损坏并改名为
   `settings.*.UNR.corrupt`。
 - `scripts/ohos_render_scale.gd`：同一逻辑的兜底——新装应用还没有
@@ -181,31 +184,59 @@ python scripts/build_hap.py
 （`NDevConsole._Input`）。想关掉就删除 settings 里的 `full_console`，
 并在 `user://hsts_render_scale.cfg` 设 `full_console=false`。
 
-## 6. 联机（LAN，实验性）
+## 6. 联机
 
 游戏内置两种传输：Steam（`SteamClient`/`SteamHost`）和 Godot 自带的 ENet
-（`ENetClient`/`ENetHost`）。OHOS 上没有 Steam 客户端，所以移植版走 **ENet** 路线：
+（`ENetClient`/`ENetHost`）。OHOS 上没有 Steam 客户端，移植层用一条**中转**补上，
+细节见 [`docs/STEAM-BRIDGE.md`](docs/STEAM-BRIDGE.md)。
+
+### 6.1 Steam 中转（推荐）
+
+MateBook 上的 `Steamworks.NET` 被换成一个同名的替代程序集，所有 Steam 调用经
+TCP 送到 PC 上的 `HstsRelay.exe`；PC 用真实 Steam 客户端进大厅、连好友、转发
+字节。好友那边**不需要任何改动**，照常开多人大厅等人即可。
+
+- 替代程序集：`tools/hsts-shim/`（声明由 `StS2Patcher --emit-shim` 从原版
+  `Steamworks.NET.dll` 生成，只有 24 个方法手写）。
+- PC 侧：`tools/hsts-relay/`，`HstsRelay.exe serve 33772`。
+- 地址：`HSTS_MP_HOST`（编译期）→ `<filesDir>/mp_host.txt` → 应用内 **联机**
+  面板（含连通性测试）。面板在 `scripts/net_panel/`，由 `patch_host.py` 注入
+  `Index.ets`。
+
+```powershell
+# PC（Steam 已登录，游戏关闭）
+cd tools\hsts-relay
+$env:STS2_DIR = "D:\SteamLibrary\steamapps\common\Slay the Spire 2"
+dotnet build -c Release
+.in\Release
+et9.0\HstsRelay.exe serve 33772
+```
+
+限制：
+
+- **必须好友开房**：桌面端的加入路径把 `127.0.0.1:33771` 写死了
+  （`NJoinFriendScreen.FastMpJoin`），Windows 玩家无法被指向别的地址，只有本移植
+  版能"加入"。所以联机方向固定为「好友当主机，MateBook 加入」。
+- 中转必须**留在大厅里**：StS2 会以 1205 "Player is not in the lobby!" 关掉非成员
+  的连接。好友侧看到的加入者是你的 PC 账号，但房间里仍只有一个玩家。
+- 开启 Steam 后存档根变为 `user://steam/<steamid>/`，与不启用中转时的
+  `user://default/` 不互通。
+- 一台上转只服务一个设备。
+
+### 6.2 ENet 直连（兜底，无需 PC）
+
+没有中转时也可以走游戏自带的 ENet 局域网路径：
 
 - 设备侧：`_cl_` 传 `--fastmp=join`，游戏会调用
   `new ENetClientConnectionInitializer(clientId, "127.0.0.1", 33771)`。
 - 该地址原本硬编码为回环；`patches/STS2Ohos/LanMultiplayerPatches.cs` 在
   构造函数上挂 prefix，改从环境变量 `HSTS_MP_HOST=<ip>[:<port>]` 读取。
 - 宿主层在 `godot_init()` 之前读 `<filesDir>/mp_host.txt` 并导出该变量，
-  所以**换地址不需要重编**：
-
-```bash
-printf '192.168.31.50
-' | hdc shell "cat > /data/storage/el2/base/files/mp_host.txt"
-```
-
+  所以换地址不需要重编。
 - 对端（Windows，同一版本）用游戏自带参数开房：`--fastmp=host_standard`。
 
-限制与注意：
-
-- 两端 `sts2.dll` 版本必须一致（`PeerVersionInfo` 严格比较）。
-- ENet 两侧的 netId 都是硬编码的 `1`，因此**只能 ENet↔ENet**；
-  要和 Steam 好友联机仍需中转桥，见 `docs/RELAY_STEAM_MULTIPLAY.md`。
-- 该 patch 尚未随正式构建产物验证过（AOT 产物需要重跑 `weave-and-aot.sh`）。
+两端 `sts2.dll` 版本必须一致（`PeerVersionInfo` 严格比较）；主机若装了 mod，
+客户端也要一致，否则握手被拒。
 
 ## 7. 已知限制
 

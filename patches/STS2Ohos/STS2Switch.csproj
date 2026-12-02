@@ -22,6 +22,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The Steam bridge: the port's Steamworks.NET is a replacement that
+         talks to HstsRelay on the PC, so asking it whether Steam is reachable is
+         a normal call from here. -->
+    <Reference Include="$(GameAssemblyDir)/Steamworks.NET.dll" Condition="Exists('$(GameAssemblyDir)/Steamworks.NET.dll')">
+      <Private>false</Private>
+    </Reference>
     <Reference Include="$(GameAssemblyDir)/GodotSharp.dll" Condition="Exists('$(GameAssemblyDir)/GodotSharp.dll')">
       <Private>false</Private>
     </Reference>

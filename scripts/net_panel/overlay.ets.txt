@@ -1,0 +1,39 @@
+// overlay.ets.txt -- appended inside build()'s Row(), after the XComponent.
+//
+// Declared last so it draws on top of the surface, and sized so it only takes
+// touches inside the button and the panel.
+
+      Button('联机')
+        .fontSize(12)
+        .width(56)
+        .height(28)
+        .backgroundColor('#66101418')
+        .position({ x: 8, y: 8 })
+        .onClick(() => {
+          this.readNetHost()
+          this.netPanelOpen = !this.netPanelOpen
+        })
+
+      if (this.netPanelOpen) {
+        Column() {
+          Text('联机中转').fontSize(16).fontColor(Color.White)
+          Text('当前: ' + (this.netHost.length > 0 ? this.netHost : '(未设置)'))
+            .fontSize(12).fontColor('#BBBBBB').margin({ top: 4 })
+          TextInput({ text: this.netDraft, placeholder: 'PC 地址，例如 192.168.1.10' })
+            .width(300).height(38).fontSize(13).margin({ top: 8 })
+            .onChange((value: string) => { this.netDraft = value })
+          Text(this.netStatus).fontSize(12)
+            .fontColor(this.netOk ? '#7CE07C' : '#E0A050').margin({ top: 8 })
+          Row() {
+            Button('测试').fontSize(12).height(30).onClick(() => { this.testNetHost() })
+            Button('保存').fontSize(12).height(30).margin({ left: 8 })
+              .onClick(() => { this.saveNetHost() })
+            Button('关闭').fontSize(12).height(30).margin({ left: 8 })
+              .onClick(() => { this.netPanelOpen = false })
+          }.margin({ top: 10 })
+        }
+        .padding(14)
+        .backgroundColor('#F0181C20')
+        .borderRadius(10)
+        .position({ x: 8, y: 44 })
+      }

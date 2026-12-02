@@ -61,6 +61,8 @@ BUILD = ROOT / os.environ.get("HSTS_BUILD", "build")
 OHOS_SDK = require("OHOS_SDK")
 HOST_JDK = require("HOST_JDK")
 STS2_DIR = os.environ.get("STS2_DIR", "")
+# Where the managed assemblies live inside the install.
+STS2_DATA_DIR = os.path.join(STS2_DIR, "data_sts2_windows_x86_64") if STS2_DIR else ""
 
 PCK = Path(os.environ["HSTS_PCK"]) if os.environ.get("HSTS_PCK") else (
     Path(STS2_DIR) / "SlayTheSpire2.pck" if STS2_DIR else None)
