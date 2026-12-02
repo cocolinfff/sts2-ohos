@@ -257,3 +257,14 @@ et9.0\HstsRelay.exe serve 33772
 
 本项目与 Mega Crit、Firelight Technologies、Esoteric Software、华为均无隶属关系。
 《Slay the Spire 2》及其素材版权归 Mega Crit 所有；你需要自备合法副本才能构建。
+
+## 9. 发行版
+
+二进制不随仓库分发（单个 HAP 约 2.2 GB），发布页只放说明。安装与已知问题见
+[`docs/RELEASE-NOTES.md`](docs/RELEASE-NOTES.md)。当前测试版：
+
+| 版本 | 包名 | 内容 |
+|---|---|---|
+| 1.0.0-beta.2 | `com.example.<id>.port.beta` | Steam 好友联机（PC 中转）、联机地址面板、控制台修复 |
+
+覆盖安装同包名同签名的旧版不需要卸载，存档保留。
