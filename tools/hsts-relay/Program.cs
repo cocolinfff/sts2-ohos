@@ -32,7 +32,22 @@ internal static class Program
         // question marks in the console and cannot be matched to a person.
         Console.OutputEncoding = System.Text.Encoding.UTF8;
 
-        var mode = args.Length > 0 ? args[0] : "friends";
+        // Locate the game and copy its Steam DLLs next to us first: this body
+        // must not name a Steamworks type, or the JIT would need the assembly
+        // before it exists here.
+        if (!Runtime.Ensure(args)) return 1;
+
+        return RunRelay(args);
+    }
+
+    /// <summary>Everything that talks to Steam. NoInlining keeps the boundary.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(
+        System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static int RunRelay(string[] args)
+    {
+        // Double-clicking the exe is the supported way to start the relay, so
+        // that has to be the default rather than a mode you have to know.
+        var mode = args.Length > 0 && !args[0].StartsWith("-") ? args[0] : "serve";
 
         if (!SteamAPI.Init())
         {
@@ -64,7 +79,12 @@ internal static class Program
                     break;
                 case "serve":
                     // The only mode the port ever talks to. Runs until killed.
-                    RelayServer.Serve(args.Length > 1 ? int.Parse(args[1]) : 33772);
+                    RelayServer.Serve(PortArg(args));
+                    break;
+                case "help":
+                case "--help":
+                case "-h":
+                    Usage();
                     break;
                 case "probe":
                     DumpLobby(new CSteamID(ulong.Parse(Require(args, 1))), connect: true);
@@ -80,6 +100,34 @@ internal static class Program
         }
 
         return 0;
+    }
+
+    /// <summary>Port for serve: "serve 34000", "--port 34000", or 33772.</summary>
+    private static int PortArg(string[] args)
+    {
+        for (int i = 0; i < args.Length; i++)
+        {
+            if (args[i] is "--port" or "-p" && i + 1 < args.Length)
+                return int.TryParse(args[i + 1], out var named) ? named : 33772;
+            if (i > 0 && int.TryParse(args[i], out var bare)) return bare;
+        }
+        return 33772;
+    }
+
+    private static void Usage()
+    {
+        var lines = new[]
+        {
+            "HstsRelay -- Steam half of the port's multiplayer bridge.",
+            "  HstsRelay.exe                       serve on 33772 (double-click default)",
+            "  HstsRelay.exe serve [port]          same, explicit",
+            "  HstsRelay.exe --game <dir> serve    use a game install found by hand",
+            "  HstsRelay.exe friends               list friends and their lobbies",
+            "  HstsRelay.exe watch [seconds]       poll the list",
+            "  HstsRelay.exe lobby <id>            inspect a lobby",
+            "  HstsRelay.exe probe <id>            join + connect, report traffic",
+        };
+        foreach (var line in lines) Console.WriteLine(line);
     }
 
     private static string Require(string[] args, int i)

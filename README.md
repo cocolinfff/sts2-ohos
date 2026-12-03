@@ -203,14 +203,13 @@ TCP 送到 PC 上的 `HstsRelay.exe`；PC 用真实 Steam 客户端进大厅、�
   面板（含连通性测试）。面板在 `scripts/net_panel/`，由 `patch_host.py` 注入
   `Index.ets`。
 
-```powershell
-# PC（Steam 已登录，游戏关闭）
-cd tools\hsts-relay
-$env:STS2_DIR = "D:\SteamLibrary\steamapps\common\Slay the Spire 2"
-dotnet build -c Release
-.in\Release
-et9.0\HstsRelay.exe serve 33772
-```
+PC 端只发一个 exe：`python scripts\pack_relay.py` 产出的
+`build/relay/HstsRelay-win-x64.zip`，解压后**双击** `HstsRelay.exe` 即可。
+
+它会自己找游戏目录（Steam 库配置 / `STS2_DIR` / `--game`），把游戏自带的
+`Steamworks.NET.dll`、`steam_api64.dll` 拷到 exe 旁边（不随包分发，避免版本过期），
+打印本机可用的局域网地址，以管理员身份运行时顺便添加 TCP 33772 的防火墙规则，
+然后开始监听。窗口别关：它必须留在大厅里，整局都在转发。
 
 限制：
 

@@ -15,10 +15,14 @@
     <Sts2DataDir>$(Sts2Dir)/data_sts2_windows_x86_64</Sts2DataDir>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Compile-time only: Runtime.cs copies the game's own copy next to the
+         exe on first run, so a published single file must not bundle it. -->
     <Reference Include="Steamworks.NET">
       <HintPath>$(Sts2DataDir)/Steamworks.NET.dll</HintPath>
+      <Private>false</Private>
     </Reference>
-    <None Include="$(Sts2DataDir)/steam_api64.dll" Link="steam_api64.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(Sts2DataDir)/steam_api64.dll" Link="steam_api64.dll"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
 
   </ItemGroup>
 

@@ -70,22 +70,39 @@ python scripts/build_shim.py          # bakes HSTS_MP_HOST into the shim
 wsl -e bash scripts/weave-and-aot.sh  # swaps the shim in, then NativeAOT
 ```
 
-On the PC:
+On the PC, the user-facing form is a single exe:
+
+```powershell
+python scripts\pack_relay.py      # -> build/relay/HstsRelay-win-x64.zip
+```
+
+Unzip, double-click `HstsRelay.exe`. It:
+
+1. finds the game install (Steam's `libraryfolders.vdf`, `STS2_DIR`, or `--game`),
+2. copies `Steamworks.NET.dll` and `steam_api64.dll` from that install next to
+   itself (they are never redistributed: a stale copy would talk the wrong
+   protocol after a game update),
+3. prints every LAN address it can be reached on,
+4. adds a firewall rule for TCP 33772 when run as administrator,
+5. serves until closed.
+
+From source, the same thing:
 
 ```powershell
 cd tools\hsts-relay
 $env:STS2_DIR = "D:\SteamLibrary\steamapps\common\Slay the Spire 2"
-dotnet build -c Release
-.\bin\Release\net9.0\HstsRelay.exe serve 33772
+dotnet run -c Release            # serve 33772
+dotnet run -c Release -- friends # or any dev mode
 ```
 
-`HstsRelay.exe` takes `Steamworks.NET.dll` and `steam_api64.dll` from the game
-install (`STS2_DIR`), and needs Steam running and logged in. The game itself must
-be closed: two Steam clients on one account fight each other.
+Steam must be running and logged in, on an account that owns the game; the game
+itself must be closed, because two Steam clients on one account fight each other.
 
 On the handheld, the address comes from `HSTS_MP_HOST` (baked at build time),
 `<filesDir>/mp_host.txt`, or the in-app panel behind the **联机** button, which
-also tests reachability.
+also tests reachability. A release build bakes no address on purpose — the panel
+is the only way to set one, so a stranger's install never points at the author's
+LAN.
 
 ## Verifying without a device
 

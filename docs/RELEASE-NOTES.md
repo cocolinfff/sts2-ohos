@@ -16,7 +16,9 @@
 好友那边**什么都不用改**：正常开多人大厅等人，你在"多人模式 → 加入好友"里就能
 看到他的房间。
 
-细节与 PC 端搭建步骤：[`docs/STEAM-BRIDGE.md`](STEAM-BRIDGE.md)。
+细节与 PC 端搭建步骤：[`docs/STEAM-BRIDGE.md`](STEAM-BRIDGE.md)。PC 端只要一个 exe：
+解压后双击 `HstsRelay.exe`，它会自己找游戏目录、取用游戏自带的 Steam 库文件、
+打印局域网地址，窗口保持开着即可。
 
 - 中转地址有三种来源：编译期 `HSTS_MP_HOST` → `<filesDir>/mp_host.txt` →
   应用内面板。这个发行包**不内置任何地址**，请用面板填。
