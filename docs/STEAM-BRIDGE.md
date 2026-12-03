@@ -76,7 +76,7 @@ On the PC, the user-facing form is a single exe:
 python scripts\pack_relay.py      # -> build/relay/HstsRelay-win-x64.zip
 ```
 
-Unzip, double-click `HstsRelay.exe`. It:
+Unzip, double-click `HstsRelay.exe` (36 MB, self-contained, no .NET needed). It:
 
 1. finds the game install (Steam's `libraryfolders.vdf`, `STS2_DIR`, or `--game`),
 2. copies `Steamworks.NET.dll` and `steam_api64.dll` from that install next to
@@ -85,6 +85,20 @@ Unzip, double-click `HstsRelay.exe`. It:
 3. prints every LAN address it can be reached on,
 4. adds a firewall rule for TCP 33772 when run as administrator,
 5. serves until closed.
+
+Detection walks `--game`, `STS2_DIR`, a remembered `game_dir.txt`, then Steam's
+own `libraryfolders.vdf` and the two default install paths. When all of that
+fails it asks for a folder — drag-and-drop works — and remembers the answer.
+
+| Command | Purpose |
+|---|---|
+| `HstsRelay.exe` | serve on 33772 (the double-click default) |
+| `HstsRelay.exe --game <dir> serve [port]` | point it at an install by hand |
+| `HstsRelay.exe --port 34000` | listen elsewhere (shim side must match) |
+| `HstsRelay.exe friends` | list friends, whether they are in StS2, their lobby |
+| `HstsRelay.exe watch [s]` | poll that list |
+| `HstsRelay.exe lobby <id>` / `probe <id>` | inspect a lobby / join and connect |
+| `HstsRelay.exe --help` | the same list |
 
 From source, the same thing:
 

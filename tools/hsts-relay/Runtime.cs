@@ -29,6 +29,7 @@ internal static class Runtime
     private const string GameFolder = "Slay the Spire 2";
     private const string AsmFolder = "data_sts2_windows_x86_64";
     private const string AppIdFile = "steam_appid.txt";
+    private const string HintFile = "game_dir.txt";
     private const uint AppId = 2868840;
 
     /// <summary>
@@ -43,13 +44,19 @@ internal static class Runtime
 
         if (game is null)
         {
-            Console.Error.WriteLine(
-                "  could not find Slay the Spire 2 on this PC.\n" +
-                "  pass the folder explicitly, e.g.\n" +
-                "      HstsRelay.exe --game \"D:\\SteamLibrary\\steamapps\\common\\Slay the Spire 2\"");
-            Pause();
-            return false;
+            game = AskForGame();
+            if (game is null) return false;
         }
+
+        // Remember where it was, so --game is not needed on every launch and a
+        // second Steam library on another drive is not searched again.
+        var hint = Path.Combine(home, HintFile);
+        try
+        {
+            if (!File.Exists(hint) || File.ReadAllText(hint).Trim() != game)
+                File.WriteAllText(hint, game);
+        }
+        catch { /* read-only folder; the user can pass --game next time */ }
 
         foreach (var (name, source) in new[] { (ManagedDll, Path.Combine(game, ManagedDll)),
                                                (NativeDll, Path.Combine(game, NativeDll)) })
@@ -122,10 +129,51 @@ internal static class Runtime
         var env = Environment.GetEnvironmentVariable("STS2_DIR");
         if (!string.IsNullOrWhiteSpace(env) && Normalize(env) is { } envDir) return envDir;
 
+        // Remembered from an earlier run, when auto-detection failed.
+        var hint = Path.Combine(AppDir(), HintFile);
+        if (File.Exists(hint) && Normalize(File.ReadAllText(hint)) is { } hintDir) return hintDir;
+
+        // Escape hatch for testing the manual path on a machine that has Steam.
+        if (Environment.GetEnvironmentVariable("HSTS_RELAY_NOAUTO") == "1") return null;
+
         foreach (var library in SteamLibraries())
             if (Normalize(Path.Combine(library, "steamapps", "common", GameFolder)) is { } dir)
                 return dir;
 
+        return null;
+    }
+
+    /// <summary>
+    /// Double-click users have no arguments, so ask. A dragged folder arrives
+    /// quoted, which Normalize already strips.
+    /// </summary>
+    private static string? AskForGame()
+    {
+        Console.Error.WriteLine("  could not find Slay the Spire 2 automatically.");
+        if (Console.IsInputRedirected)
+        {
+            Console.Error.WriteLine(
+                "  pass it explicitly: HstsRelay.exe --game \"D:\\...\\Slay the Spire 2\"");
+            return null;
+        }
+
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            Console.Error.WriteLine(
+                "  drag the game folder here (or its Steam library folder), then Enter:");
+            Console.Error.Write("  > ");
+            var line = Console.ReadLine();
+            if (string.IsNullOrWhiteSpace(line)) continue;
+            if (Normalize(line) is { } dir)
+            {
+                Console.WriteLine($"  using    {dir}");
+                return dir;
+            }
+            Console.Error.WriteLine("  no Steamworks.NET.dll in there, try again or press Ctrl+C");
+        }
+
+        Console.Error.WriteLine("  giving up; nothing was changed");
+        Pause();
         return null;
     }
 
@@ -249,9 +297,15 @@ internal static class Runtime
 
     private static int Port(string[] args)
     {
-        // "serve [port]" is the only mode the port cares about; default matches
-        // the shim.
-        if (args.Length > 1 && args[0] == "serve" && int.TryParse(args[1], out var port)) return port;
+        // Must agree with Program.PortArg: --game may sit in front of the mode,
+        // and a firewall rule for the wrong port is worse than none.
+        for (int i = 0; i < args.Length; i++)
+        {
+            if (args[i] is "--port" or "-p" && i + 1 < args.Length
+                && int.TryParse(args[i + 1], out var named)) return named;
+            if (args[i] == "serve" && i + 1 < args.Length
+                && int.TryParse(args[i + 1], out var bare)) return bare;
+        }
         return 33772;
     }
 
